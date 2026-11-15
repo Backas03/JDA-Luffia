@@ -2,10 +2,12 @@ package kr.kro.backas.music;
 
 import com.github.topi314.lavasrc.spotify.SpotifySourceManager;
 import kr.kro.backas.config.Config;
+import kr.kro.backas.config.LuffiaConfig;
 import club.minnced.discord.jdave.interop.JDaveSessionFactory;
 import kr.kro.backas.music.ai.AiGuard;
 import kr.kro.backas.music.ai.AiSongResolver;
 import kr.kro.backas.music.ai.AiTrackTagger;
+import kr.kro.backas.music.listening.ListeningStore;
 import kr.kro.backas.music.lyrics.LrcLibClient;
 import kr.kro.backas.music.lyrics.LyricsConversions;
 import kr.kro.backas.music.lyrics.LyricsExpansions;
@@ -43,6 +45,7 @@ import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
@@ -57,6 +60,7 @@ public class MusicPlayerController extends ListenerAdapter {
     private static final Logger LOGGER = LoggerFactory.getLogger(MusicPlayerController.class);
     private static final long AI_CACHE_FLUSH_SECONDS = 60;
     private static final long EXPANSION_PRUNE_MINUTES = 10;
+    private static final long LISTENER_SAMPLE_SECONDS = 5;
 
     private final MusicSourceRegistry sourceRegistry;
     private final List<JDA> bots;
@@ -70,6 +74,7 @@ public class MusicPlayerController extends ListenerAdapter {
     private final AsrClient asrClient;
     private final AiTrackTagger aiTrackTagger;
     private final AiGuard aiGuard = new AiGuard();
+    private final ListeningStore listeningStore;
     private final LyricsExpansions lyricsExpansions = new LyricsExpansions();
     private final LyricsConversions lyricsConversions = new LyricsConversions();
     private final LyricsFeedback lyricsFeedback = new LyricsFeedback();
@@ -108,6 +113,13 @@ public class MusicPlayerController extends ListenerAdapter {
         this.translationClient.startFallbackManager(this.scheduler);
         this.aiTrackTagger = new AiTrackTagger(this.translationClient);
         this.scheduler.scheduleWithFixedDelay(this::flushAiCaches, AI_CACHE_FLUSH_SECONDS, AI_CACHE_FLUSH_SECONDS, TimeUnit.SECONDS);
+        LuffiaConfig.Listening listening = Config.get().listening();
+        this.listeningStore = listening != null && listening.enabled()
+                ? ListeningStore.open(Path.of(listening.dir()))
+                : ListeningStore.disabled();
+        if (this.listeningStore.isEnabled()) {
+            this.scheduler.scheduleWithFixedDelay(this::sampleListeners, LISTENER_SAMPLE_SECONDS, LISTENER_SAMPLE_SECONDS, TimeUnit.SECONDS);
+        }
         this.scheduler.scheduleWithFixedDelay(lyricsExpansions::prune, EXPANSION_PRUNE_MINUTES, EXPANSION_PRUNE_MINUTES, TimeUnit.MINUTES);
         this.scheduler.scheduleWithFixedDelay(lyricsConversions::prune, EXPANSION_PRUNE_MINUTES, EXPANSION_PRUNE_MINUTES, TimeUnit.MINUTES);
         SpotifySourceManager spotify = sourceRegistry.getSpotify();
@@ -211,6 +223,10 @@ public class MusicPlayerController extends ListenerAdapter {
 
     public AiGuard getAiGuard() {
         return aiGuard;
+    }
+
+    public ListeningStore getListeningStore() {
+        return listeningStore;
     }
 
     public LyricsConversions getLyricsConversions() {
@@ -362,7 +378,7 @@ public class MusicPlayerController extends ListenerAdapter {
     private MusicPlayerClient clientFor(JDA bot, Guild guild) {
         return clients.computeIfAbsent(clientKey(bot, guild), k -> {
             LOGGER.info("music client created for {} in {} ({})", bot.getSelfUser().getName(), guild.getName(), guild.getId());
-            return new MusicPlayerClient(bot, guild, sourceRegistry.getAudioPlayerManager());
+            return new MusicPlayerClient(bot, guild, sourceRegistry.getAudioPlayerManager(), listeningStore);
         });
     }
 
@@ -394,6 +410,16 @@ public class MusicPlayerController extends ListenerAdapter {
         }
     }
 
+    private void sampleListeners() {
+        for (MusicPlayerClient client : clients.values()) {
+            try {
+                client.sampleListeners();
+            } catch (RuntimeException e) {
+                LOGGER.debug("failed to sample listeners", e);
+            }
+        }
+    }
+
     private void flushAiCaches() {
         try {
             aiTrackTagger.flush();
@@ -408,6 +434,7 @@ public class MusicPlayerController extends ListenerAdapter {
         for (MusicPlayerClient client : clients.values()) {
             client.shutdownGracefully();
         }
+        listeningStore.close();
         if (!BotShutdown.stopAll(ownedBots)) {
             LOGGER.warn("some owned bots did not stop within the shutdown timeout");
         }

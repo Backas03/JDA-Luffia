@@ -110,6 +110,10 @@ asr:
 cache:
   dir: cache
 
+listening:
+  enabled: true
+  dir: data
+
 scheduler:
   lyrics-threads: 2
   watchdog:

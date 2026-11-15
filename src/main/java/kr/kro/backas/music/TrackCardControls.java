@@ -119,7 +119,7 @@ public class TrackCardControls extends ListenerAdapter {
             }
             case NEXT -> {
                 acknowledge(event);
-                client.skip(1);
+                client.skip(1, event.getMember());
             }
             default -> acknowledge(event);
         }

@@ -12,6 +12,7 @@ public record LuffiaConfig(Bot bot,
                            Lyrics lyrics,
                            Asr asr,
                            Cache cache,
+                           Listening listening,
                            Scheduler scheduler,
                            Logging logging) {
 
@@ -128,6 +129,9 @@ public record LuffiaConfig(Bot bot,
     }
 
     public record Cache(String dir) {
+    }
+
+    public record Listening(boolean enabled, String dir) {
     }
 
     public record Scheduler(int lyricsThreads, Watchdog watchdog) {

@@ -150,7 +150,7 @@ public class MusicLoader implements AudioLoadResultHandler {
         boolean startedPlaying = false;
         for (int i = 0; i < limit; i++) {
             AudioTrack track = tracks.get(i);
-            boolean enqueued = musicPlayerClient.enqueueOrPlay(new MusicSelection(queryInfo, track), channel);
+            boolean enqueued = musicPlayerClient.enqueueOrPlay(new MusicSelection(queryInfo, track).asPlaylistEntry(), channel);
             if (!enqueued) startedPlaying = true;
             added.add(track);
         }
