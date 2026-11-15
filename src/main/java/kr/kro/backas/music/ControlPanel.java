@@ -313,7 +313,7 @@ public class ControlPanel extends ListenerAdapter {
                 if (!client.pause()) client.resume();
                 return "";
             case NEXT:
-                client.skip(1);
+                client.skip(1, member);
                 return "";
             case BACK:
                 return client.seekBy(-JUMP_MS) ? "" : "이 곡은 위치를 옮길 수 없어요";

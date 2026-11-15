@@ -68,7 +68,7 @@ public class SkipSlashCommand implements SlashCommandSource {
         }
         OptionMapping countOption = event.getOption(COUNT_ARGUMENT);
         int count = countOption == null ? 1 : Math.max(1, countOption.getAsInt());
-        int skipped = client.skip(count);
+        int skipped = client.skip(count, member);
         event.reply(skipped <= 1 ? "현재 재생중인 음악을 건너뛰었습니다." : skipped + "곡을 건너뛰었습니다.").queue();
     }
 }

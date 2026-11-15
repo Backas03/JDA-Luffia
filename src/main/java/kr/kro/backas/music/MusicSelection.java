@@ -17,6 +17,7 @@ public class MusicSelection {
     private final boolean aiRecommended;
     private final boolean autoplay;
     private final AtomicReference<InteractionHook> replyHook = new AtomicReference<>();
+    private volatile boolean playlistEntry;
 
     public MusicSelection(Member requestedMember, IReplyCallback slashCommandInteractionEvent, AudioTrack selectedTrack) {
         this(requestedMember, slashCommandInteractionEvent, selectedTrack, false, false);
@@ -63,6 +64,15 @@ public class MusicSelection {
 
     public boolean isAutoplay() {
         return autoplay;
+    }
+
+    public boolean isPlaylistEntry() {
+        return playlistEntry;
+    }
+
+    public MusicSelection asPlaylistEntry() {
+        playlistEntry = true;
+        return this;
     }
 
     public MusicSelection withReplyHook(InteractionHook hook) {

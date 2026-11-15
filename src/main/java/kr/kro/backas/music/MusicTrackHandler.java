@@ -5,6 +5,7 @@ import com.sedmelluq.discord.lavaplayer.player.event.AudioEventAdapter;
 import com.sedmelluq.discord.lavaplayer.tools.FriendlyException;
 import com.sedmelluq.discord.lavaplayer.track.AudioTrack;
 import com.sedmelluq.discord.lavaplayer.track.AudioTrackEndReason;
+import kr.kro.backas.music.listening.Outcome;
 import net.dv8tion.jda.api.entities.MessageEmbed;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
@@ -41,6 +42,7 @@ public class MusicTrackHandler extends AudioEventAdapter {
                 return;
             }
         }
+        client.onPlayEnded(track, naturalOutcome(endReason));
         if (!endReason.mayStartNext) return;
         if (endReason == AudioTrackEndReason.LOAD_FAILED) {
             musicTrack.playNextTrack(null, false);
@@ -59,7 +61,16 @@ public class MusicTrackHandler extends AudioEventAdapter {
             failedTrack = track;
             return;
         }
+        client.expectPlayFailure(track);
         notify(track, MusicEmbeds.trackFailed(track, client.getGuild(), exception.getMessage()).build());
+    }
+
+    static Outcome naturalOutcome(AudioTrackEndReason endReason) {
+        return switch (endReason) {
+            case FINISHED -> Outcome.FINISHED;
+            case LOAD_FAILED -> Outcome.FAILED;
+            default -> Outcome.STOPPED;
+        };
     }
 
     static boolean shouldResume(boolean seekable, boolean stream, long length, long startedAt, long position) {
@@ -80,6 +91,7 @@ public class MusicTrackHandler extends AudioEventAdapter {
     public void onTrackStuck(AudioPlayer player, AudioTrack track, long thresholdMs) {
         LOGGER.warn("track stuck for {}ms. title={}, uri={}", thresholdMs, track.getInfo().title, track.getInfo().uri);
         notify(track, MusicEmbeds.trackFailed(track, client.getGuild(), "스트리밍이 " + (thresholdMs / 1000) + "초 동안 멈춰 있습니다").build());
+        client.expectPlayFailure(track);
         musicTrack.playNextTrack(null, false);
     }
 

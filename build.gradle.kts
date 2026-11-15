@@ -37,6 +37,7 @@ dependencies {
     implementation("com.google.api-client:google-api-client:2.2.0")
     implementation("org.jsoup:jsoup:1.15.3")
     implementation("com.atilika.kuromoji:kuromoji-ipadic:0.9.0")
+    implementation("org.xerial:sqlite-jdbc:3.50.3.0")
 }
 
 application {

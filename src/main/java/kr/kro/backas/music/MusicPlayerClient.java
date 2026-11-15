@@ -21,6 +21,11 @@ import kr.kro.backas.music.filter.EncoderVolumeFilter;
 import kr.kro.backas.music.filter.HeadroomLimiter;
 import kr.kro.backas.music.filter.KaraokeMode;
 import kr.kro.backas.music.filter.VocalEchoFilter;
+import kr.kro.backas.music.listening.ListeningStore;
+import kr.kro.backas.music.listening.Origin;
+import kr.kro.backas.music.listening.Outcome;
+import kr.kro.backas.music.listening.PlayTracker;
+import kr.kro.backas.music.listening.TrackRef;
 import kr.kro.backas.music.lyrics.LyricsPresenter;
 import kr.kro.backas.music.lyrics.LyricsSession;
 import net.dv8tion.jda.api.entities.channel.middleman.MessageChannel;
@@ -30,6 +35,8 @@ import net.dv8tion.jda.api.JDA;
 import net.dv8tion.jda.api.audio.hooks.ConnectionListener;
 import net.dv8tion.jda.api.audio.hooks.ConnectionStatus;
 import net.dv8tion.jda.api.entities.Guild;
+import net.dv8tion.jda.api.entities.GuildVoiceState;
+import net.dv8tion.jda.api.entities.Member;
 import net.dv8tion.jda.api.entities.channel.concrete.VoiceChannel;
 import net.dv8tion.jda.api.entities.channel.unions.AudioChannelUnion;
 import net.dv8tion.jda.api.interactions.InteractionHook;
@@ -41,6 +48,7 @@ import org.slf4j.LoggerFactory;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
@@ -79,11 +87,16 @@ public class MusicPlayerClient {
     private final RewindGuard rewindGuard = new RewindGuard();
     private final boolean preciseVolume;
     private final EncoderVolume volume;
+    private final ListeningStore listeningStore;
+    private final PlayTracker playTracker;
+    private volatile long listeningChannelId;
     private boolean filterInstalled;
 
-    public MusicPlayerClient(JDA musicBot, Guild guild, AudioPlayerManager sharedAudioPlayerManager) {
+    public MusicPlayerClient(JDA musicBot, Guild guild, AudioPlayerManager sharedAudioPlayerManager, ListeningStore listeningStore) {
         this.musicBot = musicBot;
         this.guildId = guild.getIdLong();
+        this.listeningStore = listeningStore;
+        this.playTracker = new PlayTracker(this.guildId, listeningStore::recordPlay, this::presentListeners);
         this.audioPlayerManager = sharedAudioPlayerManager;
 
         this.audioPlayer = this.audioPlayerManager.createPlayer();
@@ -103,6 +116,7 @@ public class MusicPlayerClient {
                     resumingTrack = null;
                     return;
                 }
+                beginPlay(track);
                 onTrackStarted(track);
                 autoplay.onTrackStarted(track);
             }
@@ -443,6 +457,7 @@ public class MusicPlayerClient {
         AudioTrack track = selection.getSelectedTrack();
         track.setUserData(selection);
         rememberSessionHome(selection);
+        recordRequest(selection, track);
         boolean enqueued;
         if (selection.isAutoplay()) {
             enqueued = musicTrack.enqueueAutoOrPlay(track);
@@ -537,6 +552,7 @@ public class MusicPlayerClient {
             }
         }
         realPositionMs = realPositionMs + 20 * speed;
+        playTracker.advance(20 * speed);
         if (++framesSinceSyncCheck >= PositionSync.CHECK_EVERY_FRAMES) resyncPosition();
     }
 
@@ -642,11 +658,69 @@ public class MusicPlayerClient {
     }
 
     public void skipNowPlaying() {
-        musicTrack.skip(1);
+        skip(1, null);
     }
 
     public int skip(int count) {
+        return skip(count, null);
+    }
+
+    public int skip(int count, @Nullable Member actor) {
+        AudioTrack current = audioPlayer.getPlayingTrack();
+        if (current != null) playTracker.expect(current, Outcome.SKIPPED, actor == null ? null : actor.getIdLong());
         return musicTrack.skip(Math.max(1, count));
+    }
+
+    private void beginPlay(AudioTrack track) {
+        MusicSelection selection = track.getUserData(MusicSelection.class);
+        Origin origin = selection == null ? Origin.REQUEST : originOf(selection);
+        Member requester = selection == null || origin == Origin.AUTOPLAY ? null : selection.getRequestedMember();
+        playTracker.start(TrackRef.of(track), origin, requester == null ? null : requester.getIdLong());
+    }
+
+    private void recordRequest(MusicSelection selection, AudioTrack track) {
+        Member requester = selection.getRequestedMember();
+        if (selection.isAutoplay() || requester == null || !listeningStore.isEnabled()) return;
+        listeningStore.recordRequest(TrackRef.of(track), guildId, requester.getIdLong(), originOf(selection),
+                System.currentTimeMillis());
+    }
+
+    private static Origin originOf(MusicSelection selection) {
+        if (selection.isAutoplay()) return Origin.AUTOPLAY;
+        if (selection.isAiRecommended()) return Origin.AI_PICK;
+        return selection.isPlaylistEntry() ? Origin.PLAYLIST : Origin.REQUEST;
+    }
+
+    void onPlayEnded(AudioTrack track, Outcome natural) {
+        playTracker.end(track, natural);
+    }
+
+    void expectPlayFailure(AudioTrack track) {
+        playTracker.expect(track, Outcome.FAILED, null);
+    }
+
+    public void sampleListeners() {
+        playTracker.sample();
+    }
+
+    private Set<Long> presentListeners() {
+        VoiceChannel channel = null;
+        try {
+            channel = getJoinedVoiceChannel();
+        } catch (RuntimeException e) {
+            LOGGER.debug("failed to read the joined voice channel", e);
+        }
+        if (channel != null) listeningChannelId = channel.getIdLong();
+        else if (listeningChannelId != 0) channel = musicBot.getVoiceChannelById(listeningChannelId);
+        if (channel == null) return Set.of();
+        Set<Long> present = new HashSet<>();
+        for (Member member : channel.getMembers()) {
+            if (member.getUser().isBot()) continue;
+            GuildVoiceState state = member.getVoiceState();
+            if (state != null && state.isDeafened()) continue;
+            present.add(member.getIdLong());
+        }
+        return present;
     }
 
     public void connectToVoiceChannel(@NotNull VoiceChannel channel) {
@@ -684,6 +758,7 @@ public class MusicPlayerClient {
         sessionHomeChannel = null;
         autoplay.reset();
         musicTrack.reset();
+        listeningChannelId = 0;
         resetLyricsPreferences();
         applyVolume(DEFAULT_VOLUME);
         synchronized (speedLock) {
