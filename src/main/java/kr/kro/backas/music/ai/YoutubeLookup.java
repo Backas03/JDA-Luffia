@@ -6,10 +6,13 @@ import com.sedmelluq.discord.lavaplayer.track.AudioItem;
 import com.sedmelluq.discord.lavaplayer.track.AudioPlaylist;
 import com.sedmelluq.discord.lavaplayer.track.AudioTrack;
 import com.sedmelluq.discord.lavaplayer.track.AudioTrackInfo;
+import dev.lavalink.youtube.AllClientsFailedException;
+import dev.lavalink.youtube.YoutubeAudioSourceManager;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -28,6 +31,7 @@ public final class YoutubeLookup {
                     + "|concert|ライブ|라이브");
     private static final Pattern QUOTED_TITLE = Pattern.compile("[「『]([^」』]+)[」』]");
     private static final Pattern ARTIST_SEPARATOR = Pattern.compile("\\s*(?:/|,|&|、|×|\\bx\\b|\\band\\b)\\s*");
+    private static final String NO_MIX_TRACKS = "Could not find tracks from mix.";
     private static final Pattern VARIANT_REQUEST = Pattern.compile(
             "(?i)커버|cover|歌ってみた|라이브|live|ライブ|콘서트|리믹스|remix|노래방|karaoke|메들리|medley|inst|반주|연주");
 
@@ -66,17 +70,13 @@ public final class YoutubeLookup {
         return VARIANT_REQUEST.matcher(request).find();
     }
 
+    /** 영상의 유튜브 믹스에서 후보를 모은다. 유튜브가 믹스를 만들지 않은 영상이면 '다음 동영상' 목록을 대신 쓴다. */
     public static void collectMix(AudioPlayerManager manager, String videoId, Set<String> seen, List<AudioTrack> into, int limit,
                                   boolean allowVariants) {
-        AudioItem item;
-        try {
-            item = manager.loadItemSync("https://www.youtube.com/watch?v=" + videoId + "&list=RD" + videoId);
-        } catch (RuntimeException e) {
-            LOGGER.warn("failed to load youtube mix for {}: {}", videoId, e.toString());
-            return;
-        }
-        if (!(item instanceof AudioPlaylist playlist)) return;
-        for (AudioTrack track : playlist.getTracks()) {
+        if (into.size() >= limit) return;
+        List<AudioTrack> tracks = mixTracks(manager, videoId);
+        if (tracks.isEmpty()) tracks = relatedTracks(manager, videoId);
+        for (AudioTrack track : tracks) {
             if (into.size() >= limit) return;
             if (videoId.equals(track.getIdentifier())) continue;
             if (!isPlayableLength(track.getInfo())) continue;
@@ -84,6 +84,35 @@ public final class YoutubeLookup {
             if (!markSeen(seen, track.getInfo())) continue;
             into.add(track);
         }
+    }
+
+    private static List<AudioTrack> mixTracks(AudioPlayerManager manager, String videoId) {
+        try {
+            AudioItem item = manager.loadItemSync("https://www.youtube.com/watch?v=" + videoId + "&list=RD" + videoId);
+            return item instanceof AudioPlaylist playlist ? playlist.getTracks() : List.of();
+        } catch (RuntimeException e) {
+            if (isMissingMix(e)) LOGGER.info("youtube has no mix for {}, using its related videos", videoId);
+            else LOGGER.warn("failed to load youtube mix for {}: {}", videoId, e.toString());
+            return List.of();
+        }
+    }
+
+    private static List<AudioTrack> relatedTracks(AudioPlayerManager manager, String videoId) {
+        YoutubeAudioSourceManager youtube = manager.source(YoutubeAudioSourceManager.class);
+        if (youtube == null) return List.of();
+        try {
+            return YoutubeRelated.load(youtube, videoId);
+        } catch (IOException | RuntimeException e) {
+            LOGGER.warn("failed to load related videos for {}: {}", videoId, e.toString());
+            return List.of();
+        }
+    }
+
+    // 모든 클라이언트가 응답은 받았지만 믹스 목록이 비어 있었다면, 유튜브가 그 영상의 믹스를 만들지 않은 것이다.
+    static boolean isMissingMix(RuntimeException e) {
+        return e instanceof AllClientsFailedException failed && !failed.getClientExceptions().isEmpty()
+                && failed.getClientExceptions().stream()
+                .allMatch(client -> client.getCause() != null && NO_MIX_TRACKS.equals(client.getCause().getMessage()));
     }
 
     public static boolean isPlayableLength(AudioTrackInfo info) {
