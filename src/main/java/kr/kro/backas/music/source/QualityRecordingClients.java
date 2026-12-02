@@ -63,7 +63,7 @@ final class QualityRecordingClients {
             @Override
             public synchronized TrackFormats loadFormats(YoutubeAudioSourceManager source, HttpInterface http, String videoId)
                     throws CannotBeLoaded, IOException {
-                return qualities.capture(videoId, () -> fullStream(super.loadFormats(source, http, videoId), false));
+                return qualities.capture(videoId, () -> fullStream(super.loadFormats(source, http, videoId), true));
             }
 
             @Override
