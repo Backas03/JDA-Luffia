@@ -1,0 +1,24 @@
+# 번역 모델 비교용 곡 목록 (./gradlew llmCompare --args="--songs tools/llm_compare_songs.example.txt ...")
+# 한 줄에 한 곡, "아티스트 - 제목" 형식입니다. 첫 " - " 앞이 아티스트, 뒤가 제목입니다.
+# 빈 줄과 # 으로 시작하는 줄은 무시합니다.
+# 가사는 LRCLIB 에서 찾습니다. --lyrics-dir 폴더에 "<이 줄 그대로>.txt" 나 ".lrc" 가 있으면 그 파일을 씁니다.
+# 파일 이름에 못 쓰는 \ / : * ? " < > | 는 _ 로 바꾼 이름도 찾습니다 (예: DECO_27 - ヴァンパイア.txt).
+# 가사가 있는 앞의 --max-translate 곡 (기본 8) 만 번역하고, 태깅은 모든 곡에 합니다.
+# 한국어 가사는 봇처럼 번역하지 않고 태깅만 합니다.
+
+YOASOBI - 夜に駆ける
+ハチ - マトリョシカ
+Aimer - 残響散歌
+ONE OK ROCK - The Beginning
+Ed Sheeran - Shape of You
+BTS - Dynamite
+米津玄師 - Lemon
+King Gnu - SPECIALZ
+IU - 밤편지
+NewJeans - Super Shy
+DECO*27 - ヴァンパイア
+RADWIMPS - 前前前世
+LiSA - 紅蓮華
+Official髭男dism - Pretender
+Taylor Swift - Anti-Hero
+Joe Hisaishi - Summer

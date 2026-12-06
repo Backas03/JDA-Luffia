@@ -81,6 +81,16 @@ tasks.register<JavaExec>("spotifyLogin") {
     jvmArgs = listOf("-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8")
 }
 
+tasks.register<JavaExec>("llmCompare") {
+    group = "application"
+    description = "같은 가사와 곡 목록으로 번역 모델 여러 개를 돌려 비교 보고서를 만듭니다"
+    mainClass.set("kr.kro.backas.music.lyrics.LlmCompareTool")
+    classpath = sourceSets["main"].runtimeClasspath
+    workingDir = projectDir
+    jvmArgs = listOf("-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8",
+        "-Dluffia.cache.dir=build/llm-compare/cache")
+}
+
 java {
     toolchain {
         languageVersion.set(JavaLanguageVersion.of(25))

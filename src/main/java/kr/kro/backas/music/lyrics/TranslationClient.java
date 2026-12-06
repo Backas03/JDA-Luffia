@@ -106,10 +106,15 @@ public class TranslationClient {
         T run(LlmLease lease) throws IOException;
     }
 
+    interface RejectionListener {
+        void rejected(String source, @Nullable String translated, int depth);
+    }
+
     private final List<LlmEndpoint> endpoints;
     private final LlmScheduler scheduler;
     private final DiskCache diskCache;
     private String savedSpeeds;
+    private volatile RejectionListener rejectionListener;
     private final HttpClient httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
     private final Map<String, Map<Integer, String>> cache = Collections.synchronizedMap(
             new LinkedHashMap<>(64, 0.75f, true) {
@@ -166,6 +171,10 @@ public class TranslationClient {
 
     public void wakeScheduler() {
         scheduler.wake();
+    }
+
+    void onRejected(@Nullable RejectionListener listener) {
+        this.rejectionListener = listener;
     }
 
     public boolean isLlm() {
@@ -770,6 +779,8 @@ public class TranslationClient {
                     if (!untranslatedLatin.contains(source)) untranslatedLatin.add(source);
                 }
             } else if (!isAcceptable(source, translated)) {
+                RejectionListener listener = rejectionListener;
+                if (listener != null) listener.rejected(source, translated, depth);
                 result.add(source);
                 missing.add(i);
             } else {

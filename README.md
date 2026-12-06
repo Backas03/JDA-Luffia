@@ -150,6 +150,18 @@ FROM gemma4:12b
 PARAMETER num_ctx 8192
 ```
 
+### 번역 모델 비교
+같은 가사와 곡 목록을 여러 모델에 보내 번역과 태깅 결과를 나란히 비교합니다. 봇의 ``TranslationClient`` / ``AiTrackTagger`` 를 그대로 써서 프롬프트, 스키마, 재시도, 수용 검사가 운영과 같습니다.
+```bash
+./gradlew llmCompare --args="--songs tools/llm_compare_songs.example.txt --model gemma12=http://gpu-pc-2:11434|gemma4:12b --model e4b=http://gpu-pc-2:11434|gemma4:e4b"
+```
+- 보고서는 ``build/llm-compare/report-<시각>.md`` 에 남습니다 (``--out`` 으로 변경). 요약, 곡별 번역 표, 태깅 표, 건너뛴 곡이 들어갑니다.
+- 요약의 ``1차 거절 줄`` 은 첫 답이 봇의 수용 검사에 걸린 줄 수로, 작은 모델로 바꿀지 볼 때 가장 중요한 지표입니다. ``최종 실패 줄`` 은 재시도까지 모두 거절된 줄이고 표에 ``⚠ 번역 실패: <마지막 답>`` 으로 나옵니다. 재시도로 고쳐진 줄은 ``↻`` 로 표시합니다.
+- 모델은 한 번에 하나씩 돌리고, 시간은 모델 로딩을 뺀 값입니다. 가사가 있는 앞의 ``--max-translate`` 곡 (기본 8) 만 번역하고 태깅은 모든 곡에 합니다. 서버가 끊기면 백오프가 끝난 뒤 그 곡을 한 번 더 시도합니다.
+- 가사는 LRCLIB 에서 찾습니다. ``--lyrics-dir`` 폴더에 ``<곡 줄 그대로>.txt`` 나 ``.lrc`` 를 두면 그 파일을 씁니다. 파일 이름에 못 쓰는 ``\ / : * ? " < > |`` 는 ``_`` 로 바꾼 이름 (예: ``AC_DC - Back In Black.txt``) 도 찾습니다. 캐시는 ``build/llm-compare/cache`` 를 써서 봇 캐시를 건드리지 않습니다.
+- Tri-7B 는 CPU llama-server (``--model tri=http://127.0.0.1:8765|Tri-7B``) 로 품질만 비교할 수 있습니다 (속도는 비교 불가). CPU 에서는 태깅이 ``requestJson`` 의 120초 제한에 걸릴 수 있으니 곡 목록을 짧게 하거나 번역 결과만 봅니다. GPU 속도까지 보려면 GGUF 를 Ollama 로 가져온 뒤 그 모델명을 씁니다.
+- ``OLLAMA_MAX_LOADED_MODELS=1`` 인 서버는 모델을 바꿀 때마다 봇이 쓰는 모델을 내립니다. 봇이 쉬고 있을 때 돌립니다. 비교한 Ollama 모델은 끝날 때마다 내리므로, 운영 중인 AI 서버에 돌렸다면 ``~/ai-server.sh restart`` 로 봇 모델을 먼저 다시 올립니다.
+
 ### ASR 서버
 ``asr.endpoints`` 에 서버(``url``, ``label``)를 적으면 가사 싱크 자동 보정, AI 가사 변환(타임스탬프 없는 가사에 시각 붙이기), 가사가 없을 때의 AI 전사가 켜집니다. 예전 키 ``whisper`` 와 ``LUFFIA_WHISPER_*`` 도 당분간 읽습니다. 서버는 OpenAI 호환 ``/v1/audio/transcriptions`` 로 단어별 타임스탬프(``words``)를 돌려줘야 합니다. 곡 언어를 모를 때는 ``language=auto`` 를 보냅니다. whisper.cpp 서버는 ``url`` 에 ``/inference`` 까지 적습니다 (예: ``http://gpu-pc-2:8178/inference``). 런처로 띄운 whisper.cpp 는 ``--inference-path /v1/audio/transcriptions`` 로 뜨므로 주소만 적습니다 (예: ``http://gpu-pc-2:8178``).
 
