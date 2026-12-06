@@ -268,8 +268,7 @@ public final class LyricsPresenter {
         });
     }
 
-    public static void presentViaHook(MusicPlayerClient client, AudioTrack track, InteractionHook hook,
-                                      long offsetMs, boolean liveWanted, @Nullable Member requester) {
+    public static void presentViaHook(MusicPlayerClient client, AudioTrack track, InteractionHook hook, @Nullable Member requester) {
         TranslationClient translator = Main.getLuffia().getMusicPlayerController().getTranslationClient();
         Function<List<MessageEmbed>, CompletableFuture<Message>> sendEmbeds = embeds -> hook.editOriginalEmbeds(embeds).submit();
         lookup(track).whenComplete((lyrics, error) -> {
@@ -290,21 +289,7 @@ public final class LyricsPresenter {
                 return;
             }
             if (!client.isCurrentTrack(track)) return;
-            if (liveWanted && lyrics.hasSynced()) {
-                replaceSession(client, track);
-                String initialTranslation = LyricsSession.isTranslatable(translator, lyrics) ? LyricsSession.REST : null;
-                Container initial = LyricsSession.buildView(track, lyrics, -1, initialTranslation, "가사 동기화 준비 중");
-                hook.editOriginalComponents(initial).useComponentsV2(true).submit().whenComplete((message, sendError) -> {
-                    if (sendError != null || message == null) {
-                        LOGGER.warn("failed to send lyrics message", sendError);
-                        return;
-                    }
-                    if (!client.isCurrentTrack(track)) return;
-                    startSession(client, track, lyrics, LyricsSurface.ofMessage(message, track), offsetMs);
-                });
-                return;
-            }
-            showFull(client, track, lyrics, requester, liveWanted, new EmbedFullView(sendEmbeds), translator);
+            showFull(client, track, lyrics, requester, false, new EmbedFullView(sendEmbeds), translator);
         });
     }
 

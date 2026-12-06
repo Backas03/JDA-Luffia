@@ -156,6 +156,7 @@ public class MusicPlayerController extends ListenerAdapter {
                 .setAudioModuleConfig(new AudioModuleConfig().withDaveSessionFactory(new JDaveSessionFactory()));
         JDA bot = builder.build().awaitReady();
         ownedBots.add(bot);
+        bot.addEventListener(lyricsExpansions, lyricsConversions);
         register(bot);
     }
 
