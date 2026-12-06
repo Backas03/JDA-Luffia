@@ -6,6 +6,10 @@ export OLLAMA_CONTEXT_LENGTH="${OLLAMA_CONTEXT_LENGTH:-8192}"
 export OLLAMA_KEEP_ALIVE="${OLLAMA_KEEP_ALIVE:--1}"
 export OLLAMA_NUM_PARALLEL="${OLLAMA_NUM_PARALLEL:-1}"
 export OLLAMA_MAX_LOADED_MODELS="${OLLAMA_MAX_LOADED_MODELS:-1}"
+export OLLAMA_FLASH_ATTENTION="${OLLAMA_FLASH_ATTENTION:-1}"
+export OLLAMA_KV_CACHE_TYPE="${OLLAMA_KV_CACHE_TYPE:-q8_0}"
+export LLAMA_ARG_CACHE_RAM="${LLAMA_ARG_CACHE_RAM:-2048}"
+export OLLAMA_PRELOAD_MODEL="${OLLAMA_PRELOAD_MODEL:-gemma4:12b}"
 export WHISPER_ENABLED="${WHISPER_ENABLED:-1}"
 export WHISPER_CPP_DIR="${WHISPER_CPP_DIR:-${HOME}/whisper.cpp}"
 export WHISPER_BIN="${WHISPER_BIN:-${WHISPER_CPP_DIR}/build/bin/whisper-server}"
@@ -16,8 +20,10 @@ export WHISPER_INFERENCE_PATH="${WHISPER_INFERENCE_PATH:-/v1/audio/transcription
 export WHISPER_ARGS="${WHISPER_ARGS--fa}"
 SESSION="${AI_SERVER_TMUX_SESSION:-ai-server}"
 SCRIPT="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
-OLLAMA_ENV=(OLLAMA_HOST OLLAMA_CONTEXT_LENGTH OLLAMA_KEEP_ALIVE OLLAMA_NUM_PARALLEL OLLAMA_MAX_LOADED_MODELS)
+OLLAMA_ENV=(OLLAMA_HOST OLLAMA_CONTEXT_LENGTH OLLAMA_KEEP_ALIVE OLLAMA_NUM_PARALLEL OLLAMA_MAX_LOADED_MODELS
+  OLLAMA_FLASH_ATTENTION OLLAMA_KV_CACHE_TYPE LLAMA_ARG_CACHE_RAM)
 WHISPER_ENV=(WHISPER_CPP_DIR WHISPER_BIN WHISPER_MODEL WHISPER_HOST WHISPER_PORT WHISPER_INFERENCE_PATH WHISPER_ARGS)
+PRELOAD_ENV=(OLLAMA_HOST OLLAMA_PRELOAD_MODEL)
 
 serve() {
   if systemctl is-active --quiet ollama 2>/dev/null; then
@@ -25,6 +31,42 @@ serve() {
     return 1
   fi
   ollama serve
+}
+
+ollama_ready() {
+  curl -sf --max-time 2 "$1/api/version" >/dev/null 2>&1
+}
+
+preload_llm() {
+  local model="${OLLAMA_PRELOAD_MODEL}" port url response status line
+  [ "${model}" = "0" ] && return 0
+  if ! command -v curl >/dev/null 2>&1; then
+    echo "curl not found. starting ASR without loading ${model} first."
+    return 0
+  fi
+  port="$(port_of "${OLLAMA_HOST}" 11434)"
+  url="http://127.0.0.1:${port}"
+  echo "loading ${model} on ollama before ASR so the LLM takes its VRAM first ..."
+  for _ in $(seq 1 60); do
+    ollama_ready "${url}" && break
+    sleep 2
+  done
+  if ! ollama_ready "${url}"; then
+    echo "ollama did not answer at ${url} within 120s. starting ASR without loading ${model} first."
+    return 0
+  fi
+  response="$(curl -sS --max-time 600 -w '\n%{http_code}' "${url}/api/generate" -d "{\"model\":\"${model}\"}")"
+  status="$(printf '%s\n' "${response}" | tail -n 1)"
+  if [ "${status}" != "200" ]; then
+    echo "loading ${model} failed (HTTP ${status}): $(printf '%s\n' "${response}" | sed '$d')"
+    echo "starting ASR anyway. set OLLAMA_PRELOAD_MODEL to the model the bot uses, or 0 to skip."
+    return 0
+  fi
+  line="$(OLLAMA_HOST="127.0.0.1:${port}" ollama ps 2>/dev/null | awk -v m="${model}" 'NR > 1 && ($1 == m || $1 == m ":latest")')"
+  case "${line}" in
+    *"100% GPU"*) echo "${model} is 100% on GPU." ;;
+    *) echo "WARNING: ${model} is not fully on GPU (${line:-not in ollama ps}). ASR only gets what is left. check: rocm-smi --showmeminfo vram" ;;
+  esac
 }
 
 serve_whisper() {
@@ -38,6 +80,7 @@ serve_whisper() {
     echo "  sh '${WHISPER_CPP_DIR}/models/download-ggml-model.sh' large-v3-turbo-q8_0"
     return 1
   fi
+  preload_llm
   "${WHISPER_BIN}" -m "${WHISPER_MODEL}" --host "${WHISPER_HOST}" --port "${WHISPER_PORT}" \
     --inference-path "${WHISPER_INFERENCE_PATH}" ${WHISPER_ARGS}
 }
@@ -79,7 +122,7 @@ start_session() {
   env_args "${OLLAMA_ENV[@]}"
   tmux split-window -d -h -t "=${SESSION}:" -c "${HOME}" "${ENV_ARGS[@]}" "bash '${SCRIPT}' serve"
   if [ "${WHISPER_ENABLED}" != "0" ]; then
-    env_args "${WHISPER_ENV[@]}"
+    env_args "${WHISPER_ENV[@]}" "${PRELOAD_ENV[@]}"
     tmux split-window -d -v -t "=${SESSION}:.1" -c "${HOME}" "${ENV_ARGS[@]}" "bash '${SCRIPT}' serve-whisper"
   fi
   echo "${SESSION} started."
