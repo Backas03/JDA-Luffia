@@ -78,16 +78,14 @@ public class LyricsSlashCommand implements SlashCommandSource {
         long offsetMs = offset == null ? client.getLyricsOffsetMs() : offset;
         if (MODE_LIVE.equals(mode)) {
             client.useLyricsChannel(event.getMessageChannel(), offsetMs);
-            if (client.getTrackCard(track) != null) {
-                event.reply("이번 곡의 카드를 아래에 다시 띄웁니다.").setEphemeral(true).queue();
-                client.detachLyrics();
-                TrackCard card = client.repostTrackCard(track, event.getMessageChannel());
-                LyricsPresenter.presentOnCard(client, track, card, offsetMs);
-                return;
-            }
+            event.reply("이번 곡의 카드를 아래에 다시 띄웁니다.").setEphemeral(true).queue();
+            client.detachLyrics();
+            TrackCard card = client.repostTrackCard(track, event.getMessageChannel());
+            LyricsPresenter.presentOnCard(client, track, card, offsetMs);
+            return;
         }
         InteractionHook hook = event.deferReply().complete();
-        LyricsPresenter.presentViaHook(client, track, hook, offsetMs, MODE_LIVE.equals(mode), member);
+        LyricsPresenter.presentViaHook(client, track, hook, member);
     }
 
     @Override

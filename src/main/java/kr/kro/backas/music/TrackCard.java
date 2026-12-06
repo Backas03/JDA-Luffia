@@ -59,6 +59,7 @@ public final class TrackCard {
     private final MessageChannel recordChannel;
     private final AtomicBoolean closed = new AtomicBoolean();
     private volatile AgingMessage message = new AgingMessage(new CompletableFuture<>());
+    private volatile CompletableFuture<Message> initialSend = new CompletableFuture<>();
     private volatile boolean bannerAttached;
     @Nullable
     private volatile MotionClip motion;
@@ -111,6 +112,7 @@ public final class TrackCard {
                     if (!files.isEmpty()) action = action.addFiles(files);
                     return action.submit();
                 });
+        card.initialSend = sent;
         card.message = new AgingMessage(sent, card::repostFiles);
         sent.whenComplete((message, error) -> {
             if (error != null) {
@@ -193,6 +195,10 @@ public final class TrackCard {
 
     public long channelId() {
         return channelId;
+    }
+
+    public CompletableFuture<Message> sent() {
+        return initialSend.copy();
     }
 
     public boolean isClosed() {

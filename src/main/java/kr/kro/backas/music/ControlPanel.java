@@ -335,8 +335,7 @@ public class ControlPanel extends ListenerAdapter {
                 client.setShowingPronunciation(!client.isShowingPronunciation());
                 return "";
             case FULL_LYRICS:
-                long offset = lyricsOffset(client);
-                event.deferReply(true).queue(hook -> LyricsPresenter.presentViaHook(client, current, hook, offset, false, member),
+                event.deferReply(true).queue(hook -> LyricsPresenter.presentViaHook(client, current, hook, member),
                         e -> LOGGER.debug("failed to open full lyrics from the control panel", e));
                 return null;
             case LYRICS_LATER:

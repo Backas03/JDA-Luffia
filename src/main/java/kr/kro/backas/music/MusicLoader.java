@@ -84,8 +84,10 @@ public class MusicLoader implements AudioLoadResultHandler {
         MusicSelection selection = new MusicSelection(queryInfo, track).withReplyHook(hook);
         CompletableFuture<MusicEmbeds.PlayCard> result = musicPlayerClient.enqueue(selection, channel);
         if (result != null) {
-            selection.takeReplyHook();
-            result.thenAccept(card -> card.editReply(hook).queue());
+            if (selection.takeReplyHook() != null) {
+                result.thenAccept(card -> card.editReply(hook)
+                        .queue(null, e -> LOGGER.debug("failed to answer the enqueue request", e)));
+            }
             return;
         }
         controller.getScheduler().schedule(() -> {

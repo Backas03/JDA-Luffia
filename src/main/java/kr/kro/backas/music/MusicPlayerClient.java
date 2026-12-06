@@ -28,6 +28,10 @@ import kr.kro.backas.music.listening.PlayTracker;
 import kr.kro.backas.music.listening.TrackRef;
 import kr.kro.backas.music.lyrics.LyricsPresenter;
 import kr.kro.backas.music.lyrics.LyricsSession;
+import net.dv8tion.jda.api.Permission;
+import net.dv8tion.jda.api.entities.channel.concrete.ThreadChannel;
+import net.dv8tion.jda.api.entities.channel.middleman.AudioChannel;
+import net.dv8tion.jda.api.entities.channel.middleman.GuildMessageChannel;
 import net.dv8tion.jda.api.entities.channel.middleman.MessageChannel;
 import org.jetbrains.annotations.Nullable;
 import java.util.concurrent.CompletableFuture;
@@ -351,32 +355,69 @@ public class MusicPlayerClient {
         sessionHomeChannel = selection.getInteraction().getMessageChannel();
     }
 
+    @Nullable
+    private MessageChannel viaMusicBot(@Nullable MessageChannel channel) {
+        if (channel == null || channel.getJDA() == musicBot) return channel;
+        GuildMessageChannel own = musicBot.getChannelById(GuildMessageChannel.class, channel.getIdLong());
+        if (own != null && canPostCard(own.canTalk(), own.getGuild().getSelfMember().getPermissions(own),
+                own instanceof AudioChannel, own instanceof ThreadChannel thread && thread.isLocked())) {
+            return own;
+        }
+        LOGGER.debug("{} cannot post track cards in {} ({}), leaving them to {}", musicBot.getSelfUser().getName(),
+                channel.getName(), channel.getId(), channel.getJDA().getSelfUser().getName());
+        return channel;
+    }
+
+    static boolean canPostCard(boolean canTalk, Set<Permission> granted, boolean voiceChat, boolean lockedThread) {
+        if (!canTalk || !granted.containsAll(List.of(Permission.MESSAGE_EMBED_LINKS, Permission.MESSAGE_ATTACH_FILES))) return false;
+        if (voiceChat && !granted.containsAll(List.of(Permission.VIEW_CHANNEL, Permission.VOICE_CONNECT))) return false;
+        return !lockedThread || granted.contains(Permission.MANAGE_THREADS);
+    }
+
     private void onTrackStarted(AudioTrack track) {
-        MessageChannel home = homeChannelFor(track);
-        MessageChannel live = lyricsChannel != null ? lyricsChannel : home;
+        MessageChannel home = viaMusicBot(homeChannelFor(track));
+        MessageChannel live = lyricsChannel != null ? viaMusicBot(lyricsChannel) : home;
         if (live == null) return;
         LyricsSession current = lyricsSession;
         if (current != null && current.isForTrack(track)) return;
         MusicSelection selection = track.getUserData(MusicSelection.class);
         InteractionHook hook = selection == null ? null : selection.takeReplyHook();
         boolean mirrored = home != null && home.getIdLong() != live.getIdLong();
-        if (hook != null && mirrored) {
-            MusicEmbeds.playCard(track, getGuild()).thenAccept(card -> card.editReply(hook)
-                    .queue(null, e -> LOGGER.debug("failed to answer the play request", e)));
-        }
+        if (hook != null && mirrored) answerPlayRequest(track, hook);
+        boolean handOff = hook != null && !mirrored && home != null && hook.getJDA() != home.getJDA();
         TrackCard card = mirrored || home == null
                 ? TrackCard.sendMirror(this, track, live, home)
-                : TrackCard.send(this, track, home, hook);
+                : TrackCard.send(this, track, home, handOff ? null : hook);
+        if (handOff) {
+            card.sent().whenComplete((message, error) -> {
+                if (error != null) answerPlayRequest(track, hook);
+                else hook.deleteOriginal().queue(null, e -> {
+                    LOGGER.debug("failed to delete the play request reply", e);
+                    answerPlayRequest(track, hook);
+                });
+            });
+        }
         trackCard = card;
         LyricsPresenter.presentOnCard(this, track, card, lyricsOffsetMs);
     }
 
+    private void answerPlayRequest(AudioTrack track, InteractionHook hook) {
+        MusicEmbeds.playCard(track, getGuild()).thenAccept(card -> card.editReply(hook)
+                .queue(null, e -> LOGGER.debug("failed to answer the play request", e)));
+    }
+
     public TrackCard repostTrackCard(AudioTrack track, MessageChannel channel) {
-        TrackCard previous = trackCard;
-        MessageChannel home = previous != null && previous.recordChannel() != null ? previous.recordChannel() : homeChannelFor(track);
-        boolean atHome = home != null && home.getIdLong() == channel.getIdLong();
-        TrackCard card = atHome ? TrackCard.send(this, track, channel, null) : TrackCard.sendMirror(this, track, channel, home);
-        if (previous != null) previous.delete();
+        TrackCard previous = getTrackCard(track);
+        MessageChannel target = viaMusicBot(channel);
+        MessageChannel home = viaMusicBot(previous != null && previous.recordChannel() != null ? previous.recordChannel() : homeChannelFor(track));
+        boolean atHome = home != null && home.getIdLong() == target.getIdLong();
+        TrackCard card = atHome ? TrackCard.send(this, track, target, null) : TrackCard.sendMirror(this, track, target, home);
+        if (previous != null) {
+            card.sent().whenComplete((message, error) -> {
+                if (error == null) previous.delete();
+                else LOGGER.debug("kept the previous track card for {} because the new one was not sent", track.getInfo().title, error);
+            });
+        }
         trackCard = card;
         return card;
     }
