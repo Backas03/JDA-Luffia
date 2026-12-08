@@ -19,7 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class MusicSourceRegistryTest {
 
     private static final LuffiaConfig.Oauth NO_OAUTH = new LuffiaConfig.Oauth(false, "");
-    private static final LuffiaConfig.PoToken NO_PO_TOKEN = new LuffiaConfig.PoToken("");
+    private static final LuffiaConfig.PoToken NO_PO_TOKEN = new LuffiaConfig.PoToken("", "bgutil");
 
     @Test
     void usesTheRemoteCipherServerOnlyWhenOneIsConfigured() {
@@ -55,8 +55,18 @@ class MusicSourceRegistryTest {
     void pointsThePoTokenServiceAtBgutil() {
         assertFalse(MusicSourceRegistry.poTokenEnabled(new LuffiaConfig.Youtube(10, null, null, null)));
         assertFalse(MusicSourceRegistry.poTokenEnabled(new LuffiaConfig.Youtube(10, null, null, NO_PO_TOKEN)));
-        assertTrue(MusicSourceRegistry.poTokenEnabled(new LuffiaConfig.Youtube(10, null, null, new LuffiaConfig.PoToken("http://127.0.0.1:4416"))));
+        assertTrue(MusicSourceRegistry.poTokenEnabled(new LuffiaConfig.Youtube(10, null, null, new LuffiaConfig.PoToken("http://127.0.0.1:4416", "bgutil"))));
         assertEquals("http://127.0.0.1:4416/get_pot?path=", MusicSourceRegistry.bgutilEndpoint(" http://127.0.0.1:4416/ "));
+    }
+
+    @Test
+    void pointsThePoTokenServiceAtWebpoGeneratorWhenAsked() {
+        assertEquals("http://127.0.0.1:4417",
+                MusicSourceRegistry.poTokenEndpoint(new LuffiaConfig.PoToken(" http://127.0.0.1:4417/ ", " WebPO ")));
+        assertEquals("http://127.0.0.1:4416/get_pot?path=",
+                MusicSourceRegistry.poTokenEndpoint(new LuffiaConfig.PoToken("http://127.0.0.1:4416", "bgutil")));
+        assertEquals("http://127.0.0.1:4416/get_pot?path=",
+                MusicSourceRegistry.poTokenEndpoint(new LuffiaConfig.PoToken("http://127.0.0.1:4416", null)));
     }
 
     @Test

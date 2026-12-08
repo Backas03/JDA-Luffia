@@ -45,7 +45,7 @@ public record LuffiaConfig(Bot bot,
     public record Oauth(boolean enabled, String refreshToken) {
     }
 
-    public record PoToken(String url) {
+    public record PoToken(String url, String provider) {
     }
 
     public record Spotify(String clientId, String clientSecret, String refreshToken, String country, int pageLimit, String spDc,
