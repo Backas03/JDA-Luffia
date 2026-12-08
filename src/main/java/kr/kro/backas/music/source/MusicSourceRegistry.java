@@ -101,6 +101,9 @@ public final class MusicSourceRegistry {
         if (config.remoteCipher() == null || isBlank(config.remoteCipher().url())) {
             LOGGER.warn("유튜브 OAuth 를 켰지만 sources.youtube.remote-cipher.url 이 비어 있어 Tv 클라이언트도 서명을 풀지 못할 수 있습니다.");
         }
+        if (!poTokenEnabled(config)) {
+            LOGGER.warn("유튜브 OAuth 를 켰지만 sources.youtube.po-token.url 이 비어 있습니다. Tv 클라이언트가 SABR 만 받으면 PO 토큰 없이는 재생하지 못합니다.");
+        }
         if (token == null) {
             LOGGER.info("유튜브 OAuth refresh token 이 없어 계정 연결을 시작합니다. 아래 주소에서 부계정으로 코드를 입력한 뒤, 로그에 찍히는 refresh token 을 sources.youtube.oauth.refresh-token 에 넣으세요.");
         } else {

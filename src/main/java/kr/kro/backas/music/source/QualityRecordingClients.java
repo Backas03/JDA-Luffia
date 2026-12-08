@@ -47,7 +47,9 @@ final class QualityRecordingClients {
                 @Override
                 public TrackFormats loadFormats(YoutubeAudioSourceManager source, HttpInterface http, String videoId)
                         throws CannotBeLoaded, IOException {
-                    return qualities.capture(videoId, () -> fullStream(super.loadFormats(source, http, videoId), false));
+                    // OAuth 로 로그인한 TV 는 직접 URL 없이 SABR 만 주는 경우가 많다. PO 토큰 서버가 있으면
+                    // Tv 가 living room PO 토큰을 받아 오므로 WEB 과 같은 규칙으로 재생한다.
+                    return qualities.capture(videoId, () -> fullStream(super.loadFormats(source, http, videoId), true));
                 }
 
                 @Override
@@ -144,7 +146,7 @@ final class QualityRecordingClients {
         if (formats == null) return null;
         StreamFormat best = formats.getBestFormat();
         if (best == null || !best.isSabr()) return formats;
-        if (!sabrAllowed) throw new IOException("SABR stream is only played through the WEB client");
+        if (!sabrAllowed) throw new IOException("SABR stream is only played through the WEB and TV clients");
         String poToken = formats.getPoToken();
         if (poToken == null || poToken.isBlank()) throw new IOException("SABR stream has no PO token and would stop after a minute");
         return formats;
