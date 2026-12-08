@@ -26,6 +26,8 @@ sources:
       refresh-token: ""
     po-token:
       url: ""
+      # bgutil: bgutil-ytdlp-pot-provider (/get_pot), webpo: ashton045/webpo-generator (/generate, OAuth Tv 의 living room 토큰용)
+      provider: bgutil
   spotify:
     client-id: ""
     client-secret: ""

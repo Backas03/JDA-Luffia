@@ -74,9 +74,10 @@ public final class MusicSourceRegistry {
         }
         if (poTokenEnabled(config)) {
             String url = config.poToken().url().trim();
-            options.setRemotePoToken(bgutilEndpoint(url), null);
+            options.setRemotePoToken(poTokenEndpoint(config.poToken()), null);
             if (remoteCipher) {
-                LOGGER.info("PO 토큰을 bgutil 서버 {} 에서 받아 WEB_EMBEDDED, WEB 클라이언트로 Opus 를 재생합니다. 둘 다 안 되면 IOS(AAC) 로 넘어갑니다.", url);
+                LOGGER.info("PO 토큰을 {} 서버 {} 에서 받아 WEB_EMBEDDED, WEB 클라이언트로 Opus 를 재생합니다. 둘 다 안 되면 IOS(AAC) 로 넘어갑니다.",
+                        webpo(config.poToken()) ? "webpo-generator" : "bgutil", url);
             } else {
                 LOGGER.warn("PO 토큰 서버는 설정됐지만 sources.youtube.remote-cipher.url 이 비어 있어 WEB 클라이언트가 서명을 풀지 못할 수 있습니다.");
             }
@@ -86,6 +87,19 @@ public final class MusicSourceRegistry {
 
     static boolean poTokenEnabled(LuffiaConfig.Youtube config) {
         return config.poToken() != null && !isBlank(config.poToken().url());
+    }
+
+    /**
+     * youtube-source 는 받은 주소 뒤에 {@code /generate} 를 붙여 부른다. webpo-generator 는 그 경로를 그대로 쓰고,
+     * bgutil 은 {@code /get_pot} 이라 쿼리 문자열로 뒤를 흘려보낸다.
+     */
+    static String poTokenEndpoint(LuffiaConfig.PoToken poToken) {
+        String url = poToken.url().trim();
+        return webpo(poToken) ? url.replaceAll("/+$", "") : bgutilEndpoint(url);
+    }
+
+    static boolean webpo(LuffiaConfig.PoToken poToken) {
+        return poToken.provider() != null && poToken.provider().trim().equalsIgnoreCase("webpo");
     }
 
     static String bgutilEndpoint(String url) {
