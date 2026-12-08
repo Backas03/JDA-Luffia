@@ -4,7 +4,7 @@ plugins {
 }
 
 group = "kr.kro.backas"
-version = "3.2.33-SNAPSHOT"
+version = "3.2.34-SNAPSHOT"
 
 repositories {
     mavenCentral()
