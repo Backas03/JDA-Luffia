@@ -214,7 +214,7 @@ python tools/asr_eval.py --dir songs --endpoint whisper=http://gpu-pc-1:8000 --e
 번역, 가사, AI 태그, 서버 속도 등을 ``cache/`` 에 저장해 재시작 후에도 씁니다. 위치는 ``cache.dir`` 로 바꾸고, 폴더를 지우면 초기화됩니다.
 
 ### 청취 기록
-맞춤 추천을 위해 신청·청취·스킵 기록을 ``data/listening.db`` (SQLite) 에 저장합니다. ``listening.enabled: false`` 로 끄고 ``listening.dir`` 로 위치를 바꿉니다. 사용자는 ``/청취기록`` 으로 수집을 끄거나 자기 기록을 삭제할 수 있습니다. ``/청취요약`` 카드는 ffmpeg 가 있으면 움직이는 WebP, 없으면 PNG 로 보내며, 한글 폰트는 ``src/main/resources/fonts/PretendardJP-{Regular,Bold}.otf`` 를 쓰고 없으면 설치된 Noto Sans CJK 등을 찾습니다.
+맞춤 추천을 위해 신청·청취·스킵 기록을 ``data/listening.db`` (SQLite) 에 저장합니다. ``listening.enabled: false`` 로 끄고 ``listening.dir`` 로 위치를 바꿉니다. 사용자는 ``/청취기록`` 으로 수집을 끄거나 자기 기록을 삭제할 수 있습니다. ``/청취요약`` 카드는 ffmpeg 가 있으면 움직이는 WebP, 없으면 PNG 로 보내며, 글꼴은 jar 에 포함된 Pretendard JP (SIL OFL) 를 씁니다.
 
 ## 게임 전적 검색
 - ``!메이플정보 <닉네임>`` (불안정)
