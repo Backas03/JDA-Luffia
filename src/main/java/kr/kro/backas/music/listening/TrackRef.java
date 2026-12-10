@@ -6,9 +6,14 @@ import com.sedmelluq.discord.lavaplayer.track.AudioTrackInfo;
 import org.jetbrains.annotations.Nullable;
 
 public record TrackRef(String source, String identifier, String title, String author, long durationMs,
-                       @Nullable String uri, @Nullable String isrc) {
+                       @Nullable String uri, @Nullable String isrc, @Nullable String artworkUrl) {
 
     private static final String YOUTUBE = "youtube";
+
+    public TrackRef(String source, String identifier, String title, String author, long durationMs,
+                    @Nullable String uri, @Nullable String isrc) {
+        this(source, identifier, title, author, durationMs, uri, isrc, null);
+    }
 
     public static TrackRef of(AudioTrack track) {
         AudioTrackInfo info = track.getInfo();
@@ -20,7 +25,8 @@ public record TrackRef(String source, String identifier, String title, String au
                 info.author == null ? "" : info.author,
                 info.isStream ? 0 : Math.max(0, info.length),
                 blankToNull(info.uri),
-                blankToNull(info.isrc));
+                blankToNull(info.isrc),
+                blankToNull(info.artworkUrl));
     }
 
     public String songKey() {

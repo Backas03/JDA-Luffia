@@ -44,6 +44,9 @@ public class Luffia {
         this.commandManager.registerSlashCommand(new KaraokeModeSlashCommand());
         this.commandManager.registerSlashCommand(new PronunciationSlashCommand());
         this.commandManager.registerSlashCommand(new ListeningSlashCommand());
+        ListeningSummarySlashCommand listeningSummary = new ListeningSummarySlashCommand();
+        this.commandManager.registerSlashCommand(listeningSummary);
+        this.discordAPI.addEventListener(listeningSummary);
         this.commandManager.registerSlashCommand(new HelpSlashCommand());
         this.commandManager.commitSlashCommands();
 

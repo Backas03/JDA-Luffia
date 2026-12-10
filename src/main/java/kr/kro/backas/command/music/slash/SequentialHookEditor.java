@@ -31,6 +31,12 @@ final class SequentialHookEditor {
         enqueue(() -> hook.editOriginalComponents(view).useComponentsV2(true).submit());
     }
 
+    synchronized void finish(Supplier<CompletableFuture<?>> request) {
+        if (finished) return;
+        finished = true;
+        enqueue(request);
+    }
+
     private void enqueue(Supplier<CompletableFuture<?>> request) {
         tail = tail.handle((result, error) -> null)
                 .thenCompose(ignored -> request.get())

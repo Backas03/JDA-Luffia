@@ -112,4 +112,27 @@ class ListeningStoreTest {
         assertEquals(new ListeningStore.Summary(false, 0, 0, 0), store.summary(1L).join());
         store.close();
     }
+
+    @Test
+    void reportCollectsMyRowsAndRanksPerGuild() {
+        ListeningStore store = ListeningStore.open(directory);
+        TrackRef art = new TrackRef("spotify", "s1", "Song", "Artist", 200_000, null, null, "https://img/s1.jpg");
+        store.recordRequest(art, GUILD, 1L, Origin.REQUEST, 1_500);
+        store.recordPlay(new PlayRecord(art, GUILD, Origin.REQUEST, 1L, 1_000, 200_000, Outcome.FINISHED, null, 2,
+                Map.of(1L, 200_000L, 2L, 300_000L)));
+        store.recordPlay(new PlayRecord(art, 8L, Origin.REQUEST, 1L, 2_000, 200_000, Outcome.SKIPPED, 1L, 1,
+                Map.of(3L, 900_000L)));
+        store.recordPlay(new PlayRecord(TRACK, GUILD, Origin.REQUEST, 1L, 50_000, 200_000, Outcome.FINISHED, null, 1,
+                Map.of(1L, 10_000L)));
+        ListeningStore.ReportSource source = store.report(1L, GUILD, 1, 10_000).join();
+        store.close();
+
+        assertEquals(1, source.rows().size());
+        assertEquals("https://img/s1.jpg", source.rows().get(0).artworkUrl());
+        assertEquals(1, source.requests());
+        assertTrue(source.newSongKeys().contains(art.songKey()));
+        assertEquals(java.util.List.of(new ListeningStore.Total(2L, 300_000), new ListeningStore.Total(1L, 200_000)), source.guild());
+        assertEquals(3L, source.global().get(0).userId());
+        assertEquals(3, source.global().size());
+    }
 }
