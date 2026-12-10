@@ -14,6 +14,8 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.sql.Types;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -44,6 +46,7 @@ public final class ListeningStore implements AutoCloseable {
                     + " origin TEXT NOT NULL, requester_id INTEGER, started_at INTEGER NOT NULL, played_ms INTEGER NOT NULL,"
                     + " outcome TEXT NOT NULL, ended_by INTEGER, listener_count INTEGER NOT NULL)",
             "CREATE INDEX IF NOT EXISTS play_requester ON play(requester_id)",
+            "CREATE INDEX IF NOT EXISTS play_started ON play(started_at)",
             "CREATE TABLE IF NOT EXISTS play_listener ("
                     + "play_id INTEGER NOT NULL REFERENCES play(id) ON DELETE CASCADE, user_id INTEGER NOT NULL,"
                     + " listened_ms INTEGER NOT NULL, PRIMARY KEY (play_id, user_id)) WITHOUT ROWID",
@@ -51,6 +54,18 @@ public final class ListeningStore implements AutoCloseable {
             "CREATE TABLE IF NOT EXISTS opt_out (user_id INTEGER PRIMARY KEY, since INTEGER NOT NULL)");
 
     public record Summary(boolean optedOut, int requests, int listens, long listenedMs) {
+    }
+
+    public record ListenRow(long startedAt, long listenedMs, long playedMs, String outcome, @Nullable Long endedBy,
+                            String songKey, String title, String author, String source, String identifier,
+                            @Nullable String uri, @Nullable String artworkUrl) {
+    }
+
+    public record Total(long userId, long listenedMs) {
+    }
+
+    public record ReportSource(List<ListenRow> rows, int requests, Set<String> newSongKeys, List<Total> guild,
+                               List<Total> global) {
     }
 
     @FunctionalInterface
@@ -100,6 +115,7 @@ public final class ListeningStore implements AutoCloseable {
     private void prepare() throws SQLException {
         try (Statement statement = connection.createStatement()) {
             for (String sql : SCHEMA) statement.execute(sql);
+            if (!hasColumn(statement, "track", "artwork_url")) statement.execute("ALTER TABLE track ADD COLUMN artwork_url TEXT");
             try (ResultSet rows = statement.executeQuery("SELECT user_id FROM opt_out")) {
                 while (rows.next()) optedOut.add(rows.getLong(1));
             }
@@ -219,12 +235,90 @@ public final class ListeningStore implements AutoCloseable {
         });
     }
 
+    public CompletableFuture<ReportSource> report(long userId, long guildId, long from, long to) {
+        if (!isEnabled()) {
+            return CompletableFuture.completedFuture(new ReportSource(List.of(), 0, Set.of(), List.of(), List.of()));
+        }
+        return submit("report", db -> {
+            List<ListenRow> rows = new ArrayList<>();
+            try (PreparedStatement query = db.prepareStatement(
+                    "SELECT p.started_at, pl.listened_ms, p.played_ms, p.outcome, p.ended_by, t.song_key, t.title, t.author,"
+                            + " t.source, t.identifier, t.uri, t.artwork_url FROM play_listener pl"
+                            + " JOIN play p ON p.id = pl.play_id JOIN track t ON t.id = p.track_id"
+                            + " WHERE pl.user_id = ? AND pl.listened_ms > 0 AND p.started_at >= ? AND p.started_at < ? ORDER BY p.started_at")) {
+                query.setLong(1, userId);
+                query.setLong(2, from);
+                query.setLong(3, to);
+                try (ResultSet row = query.executeQuery()) {
+                    while (row.next()) {
+                        long endedBy = row.getLong(5);
+                        rows.add(new ListenRow(row.getLong(1), row.getLong(2), row.getLong(3), row.getString(4),
+                                row.wasNull() ? null : endedBy, row.getString(6), row.getString(7), row.getString(8),
+                                row.getString(9), row.getString(10), row.getString(11), row.getString(12)));
+                    }
+                }
+            }
+            int requests;
+            try (PreparedStatement query = db.prepareStatement(
+                    "SELECT COUNT(*) FROM request WHERE user_id = ? AND requested_at >= ? AND requested_at < ?")) {
+                query.setLong(1, userId);
+                query.setLong(2, from);
+                query.setLong(3, to);
+                try (ResultSet row = query.executeQuery()) {
+                    row.next();
+                    requests = row.getInt(1);
+                }
+            }
+            Set<String> newSongKeys = new HashSet<>();
+            if (from > 0) try (PreparedStatement query = db.prepareStatement(
+                    "SELECT t.song_key FROM play_listener pl JOIN play p ON p.id = pl.play_id JOIN track t ON t.id = p.track_id"
+                            + " WHERE pl.user_id = ? GROUP BY t.song_key HAVING MIN(p.started_at) >= ? AND MIN(p.started_at) < ?")) {
+                query.setLong(1, userId);
+                query.setLong(2, from);
+                query.setLong(3, to);
+                try (ResultSet row = query.executeQuery()) {
+                    while (row.next()) newSongKeys.add(row.getString(1));
+                }
+            }
+            return new ReportSource(rows, requests, newSongKeys, totals(db, guildId, from, to), totals(db, null, from, to));
+        });
+    }
+
+    private List<Total> totals(Connection db, @Nullable Long guildId, long from, long to) throws SQLException {
+        List<Total> totals = new ArrayList<>();
+        try (PreparedStatement query = db.prepareStatement(
+                "SELECT pl.user_id, SUM(pl.listened_ms) AS total FROM play_listener pl JOIN play p ON p.id = pl.play_id"
+                        + " WHERE p.started_at >= ? AND p.started_at < ?" + (guildId == null ? "" : " AND p.guild_id = ?")
+                        + " GROUP BY pl.user_id HAVING total > 0 ORDER BY total DESC, pl.user_id")) {
+            query.setLong(1, from);
+            query.setLong(2, to);
+            if (guildId != null) query.setLong(3, guildId);
+            try (ResultSet row = query.executeQuery()) {
+                while (row.next()) {
+                    long userId = row.getLong(1);
+                    if (!optedOut.contains(userId)) totals.add(new Total(userId, row.getLong(2)));
+                }
+            }
+        }
+        return totals;
+    }
+
+    private static boolean hasColumn(Statement statement, String table, String column) throws SQLException {
+        try (ResultSet columns = statement.executeQuery("PRAGMA table_info(" + table + ")")) {
+            while (columns.next()) {
+                if (column.equalsIgnoreCase(columns.getString("name"))) return true;
+            }
+        }
+        return false;
+    }
+
     private static long upsertTrack(Connection db, TrackRef track) throws SQLException {
         try (PreparedStatement upsert = db.prepareStatement(
-                "INSERT INTO track(source, identifier, title, author, duration_ms, uri, isrc, song_key)"
-                        + " VALUES(?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(source, identifier) DO UPDATE SET"
+                "INSERT INTO track(source, identifier, title, author, duration_ms, uri, isrc, song_key, artwork_url)"
+                        + " VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(source, identifier) DO UPDATE SET"
                         + " title = excluded.title, author = excluded.author, duration_ms = excluded.duration_ms,"
-                        + " uri = excluded.uri, isrc = COALESCE(excluded.isrc, track.isrc), song_key = excluded.song_key")) {
+                        + " uri = excluded.uri, isrc = COALESCE(excluded.isrc, track.isrc), song_key = excluded.song_key,"
+                        + " artwork_url = COALESCE(excluded.artwork_url, track.artwork_url)")) {
             upsert.setString(1, track.source());
             upsert.setString(2, track.identifier());
             upsert.setString(3, track.title());
@@ -233,6 +327,7 @@ public final class ListeningStore implements AutoCloseable {
             upsert.setString(6, track.uri());
             upsert.setString(7, track.isrc());
             upsert.setString(8, track.songKey());
+            upsert.setString(9, track.artworkUrl());
             upsert.executeUpdate();
         }
         try (PreparedStatement query = db.prepareStatement("SELECT id FROM track WHERE source = ? AND identifier = ?")) {

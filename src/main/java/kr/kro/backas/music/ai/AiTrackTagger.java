@@ -89,6 +89,11 @@ public class AiTrackTagger {
         return cache.get(track.getIdentifier());
     }
 
+    @Nullable
+    public Tag cached(String identifier) {
+        return cache.get(identifier);
+    }
+
     public void flush() {
         if (!dirty) return;
         dirty = false;
