@@ -3,6 +3,8 @@ package kr.kro.backas.music;
 import com.sedmelluq.discord.lavaplayer.player.AudioPlayer;
 import com.sedmelluq.discord.lavaplayer.track.AudioTrack;
 import com.sedmelluq.discord.lavaplayer.track.playback.AudioFrame;
+import kr.kro.backas.music.audio.SpeechMixer;
+import kr.kro.backas.music.tts.TtsPlayback;
 import net.dv8tion.jda.api.audio.AudioSendHandler;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -15,7 +17,9 @@ public class AudioForwarder implements AudioSendHandler {
     static final long REPORT_EVERY_MS = 60_000;
 
     private final MusicPlayerClient client;
+    private final SpeechMixer mixer = SpeechMixer.fromConfig();
     private AudioFrame lastFrame;
+    private byte[] mixedPacket;
     private long lastCallAt;
     private long windowStartedAt;
     private int lateSends;
@@ -53,11 +57,17 @@ public class AudioForwarder implements AudioSendHandler {
         if (lastFrame != null && track != null && track == before && !client.acceptFrame(track, lastFrame.getTimecode())) {
             lastFrame = null;
         }
+        mixedPacket = null;
+        TtsPlayback tts = client.tts();
+        if ((mixer.engaged() || tts.isActive()) && !mixer.backingOff()) {
+            float[] speech = tts.pollFrame();
+            mixedPacket = mixer.mix(speech, speech != null || tts.isActive(), lastFrame);
+        }
         if (lastFrame != null) {
             client.updatePosition();
             return true;
         }
-        return false;
+        return mixedPacket != null;
     }
 
     private void report(long now) {
@@ -73,8 +83,13 @@ public class AudioForwarder implements AudioSendHandler {
         missingFrames = 0;
     }
 
+    void close() {
+        mixer.close();
+    }
+
     @Override
     public ByteBuffer provide20MsAudio() {
+        if (mixedPacket != null) return ByteBuffer.wrap(mixedPacket);
         return ByteBuffer.wrap(lastFrame.getData());
     }
 

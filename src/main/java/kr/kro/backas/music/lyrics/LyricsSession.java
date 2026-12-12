@@ -8,6 +8,8 @@ import kr.kro.backas.music.MusicEmbeds;
 import kr.kro.backas.music.MusicPlayerClient;
 import kr.kro.backas.Main;
 import kr.kro.backas.music.lyrics.sync.LyricsAutoSync;
+import kr.kro.backas.music.lyrics.sync.LyricsConverter;
+import kr.kro.backas.music.lyrics.sync.LyricsTranscriber;
 import kr.kro.backas.music.TrackCard;
 import kr.kro.backas.util.DiscordSafe;
 import kr.kro.backas.util.DurationUtil;
@@ -29,6 +31,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -51,6 +54,12 @@ public class LyricsSession {
     public static final String TRANSLATING_NOTE = "번역 중...";
     public static final String PRONOUNCING_NOTE = "해석 중";
     public static final String NO_PRONUNCIATION = "-";
+    public static final String TEST_PENDING_NOTE = "AI 가사 생성 중";
+    public static final String TEST_UNAVAILABLE_NOTE = "AI 가사 생성 서버에 연결할 수 없어요";
+    public static final String TEST_FAILED_NOTE = "AI 가사를 만들지 못했어요";
+    public static final String TEST_UNCOMPARABLE_NOTE = "원본 가사와 비교할 수 없어요";
+    private static final long TEST_RETRY_MS = 10_000;
+    static final String TEST_NO_SCORE = "CER " + LyricsComparison.NO_SCORE;
     private static final String BLANK = "​";
     private static final String WIDTH_FILLER = "⠀".repeat(120);
     static final String CARD_FILLER = "⠀".repeat(60);
@@ -74,6 +83,10 @@ public class LyricsSession {
     private final Map<Integer, String> pronunciations = new ConcurrentHashMap<>();
     private final AtomicBoolean pronouncing = new AtomicBoolean(false);
     private volatile boolean pronounced;
+    private final AtomicBoolean comparing = new AtomicBoolean(false);
+    private volatile LyricsComparison comparison;
+    private volatile String comparisonNote = TEST_PENDING_NOTE;
+    private volatile long compareAfter;
     private final long leadMs;
     private volatile long offsetMs;
     private volatile long autoOffsetMs;
@@ -85,6 +98,7 @@ public class LyricsSession {
     private int shownIndex = -2;
     private String shownTranslation;
     private String shownPronunciation;
+    private TestView shownTest;
     private GapButton shownGap;
     private String shownNote;
     private boolean shownPending;
@@ -216,7 +230,7 @@ public class LyricsSession {
     public void stop(String reason) {
         if (!halt()) return;
         try {
-            surface.edit(view(shownIndex, translationFor(shownIndex), shownPronunciation, reason, false, null),
+            surface.edit(view(shownIndex, translationFor(shownIndex), shownPronunciation, reason, false, null, shownTest),
                             System.currentTimeMillis() + EditRateLimiter.EDIT_DEADLINE_MS)
                     .whenComplete((result, error) -> {
                         if (error != null) LOGGER.debug("failed to finalize lyrics message", error);
@@ -318,6 +332,64 @@ public class LyricsSession {
         }
     }
 
+    record TestView(String generated, String score) {
+    }
+
+    @Nullable
+    private TestView testViewFor(int index) {
+        if (!client.isLyricsTestMode() || lyrics.aiGenerated()) return null;
+        if (System.currentTimeMillis() >= compareAfter && comparing.compareAndSet(false, true)) startComparison();
+        return testView(comparison, comparisonNote, index);
+    }
+
+    static TestView testView(@Nullable LyricsComparison comparison, String note, int index) {
+        if (comparison == null) return new TestView("-# " + note, TEST_NO_SCORE);
+        LyricsComparison.Line line = comparison.line(index);
+        if (line == null) return new TestView(SLOT_BLANK, TEST_NO_SCORE);
+        return new TestView(line.marked().isEmpty() ? SLOT_BLANK : line.marked(), line.score());
+    }
+
+    private void startComparison() {
+        if (!LyricsConverter.isAvailable()) {
+            comparisonNote = TEST_UNAVAILABLE_NOTE;
+            compareAfter = System.currentTimeMillis() + TEST_RETRY_MS;
+            comparing.set(false);
+            return;
+        }
+        comparisonNote = TEST_PENDING_NOTE;
+        List<LyricLine> reference = lyrics.synced();
+        try {
+            LyricsTranscriber.transcribeUncached(client, track)
+                    .whenCompleteAsync((generated, error) -> compare(reference, generated, error), TranslationJobs.EXECUTOR);
+        } catch (RuntimeException e) {
+            comparisonNote = TEST_FAILED_NOTE;
+            LOGGER.warn("failed to start the lyrics test for {}", track.getInfo().title, e);
+        }
+    }
+
+    private void compare(List<LyricLine> reference, @Nullable Optional<Lyrics> generated, @Nullable Throwable error) {
+        try {
+            if (error != null || generated == null || generated.isEmpty()) {
+                comparisonNote = TEST_FAILED_NOTE;
+                return;
+            }
+            List<LyricLine> heard = generated.get().synced();
+            LyricsComparison built = LyricsComparison.of(reference, heard);
+            if (built == null) {
+                comparisonNote = TEST_UNCOMPARABLE_NOTE;
+                LOGGER.info("lyrics test for {} has nothing it can compare ({} original line(s), {} generated)",
+                        track.getInfo().title, reference.size(), heard.size());
+                return;
+            }
+            comparison = built;
+            LOGGER.info("lyrics test for {}: CER {} ({} of {} letters)", track.getInfo().title, built.total(),
+                    built.totalErrors(), built.totalLength());
+        } catch (RuntimeException | OutOfMemoryError e) {
+            comparisonNote = TEST_FAILED_NOTE;
+            LOGGER.warn("lyrics test failed for {}", track.getInfo().title, e);
+        }
+    }
+
     private boolean isPendingTranslation(int index, @Nullable String translation) {
         if (translation != null || !translating || index < 0 || translations.containsKey(index)) return false;
         String text = lineText(lyrics.synced(), index);
@@ -328,11 +400,11 @@ public class LyricsSession {
     }
 
     private Container view(int index, @Nullable String translation, @Nullable String pronunciation, @Nullable String footer,
-                           boolean pending, @Nullable GapButton gap) {
+                           boolean pending, @Nullable GapButton gap, @Nullable TestView test) {
         String original = originalToken;
         ActionRow actions = original == null ? null : ActionRow.of(LyricsConversions.originalButton(original));
         Body parts = parts(client, track, lyrics, index, translation, pronunciation, footer, translator, pending,
-                surface.showsSong(), autoNote());
+                surface.showsSong(), autoNote(), test);
         TrackCard card = surface.card();
         if (card != null && !parts.filler().isEmpty()) {
             Button jump = null;
@@ -394,13 +466,14 @@ public class LyricsSession {
             String translation = translationFor(index);
             String pronunciation = pronunciationFor(index);
             boolean pending = isPendingTranslation(index, translation);
+            TestView test = testViewFor(index);
             GapButton gap = gapButton();
             String note = autoNote();
             boolean sameLine = index == shownIndex;
             boolean sameTranslation = translation == null ? shownTranslation == null : translation.equals(shownTranslation);
             boolean samePronunciation = Objects.equals(pronunciation, shownPronunciation);
             boolean clockOnly = sameLine && sameTranslation && samePronunciation && pending == shownPending
-                    && Objects.equals(note, shownNote);
+                    && Objects.equals(note, shownNote) && Objects.equals(test, shownTest);
             boolean quick = clockOnly && !Objects.equals(gap, shownGap);
             String clock = playbackClock(client, track);
             if (quick && !hasRoomForQuickEdit(index, position)) return;
@@ -426,13 +499,14 @@ public class LyricsSession {
             shownIndex = index;
             shownTranslation = translation;
             shownPronunciation = pronunciation;
+            shownTest = test;
             shownPending = pending;
             shownGap = gap;
             shownNote = note;
             shownClock = clock;
             lastEditAt = now;
             if (!clockOnly) lastContentEditAt = now;
-            surface.edit(view(index, translation, pronunciation, null, pending, gap), now + EditRateLimiter.EDIT_DEADLINE_MS)
+            surface.edit(view(index, translation, pronunciation, null, pending, gap, test), now + EditRateLimiter.EDIT_DEADLINE_MS)
                     .whenComplete((result, error) -> {
                         editInFlightSince.compareAndSet(now, 0);
                         if (error == null) {
@@ -539,6 +613,14 @@ public class LyricsSession {
                       @Nullable String translation, @Nullable String pronunciation, @Nullable String footer,
                       @Nullable TranslationClient translator, boolean pendingTranslation, boolean withSong,
                       @Nullable String autoNote) {
+        return parts(client, track, lyrics, index, translation, pronunciation, footer, translator, pendingTranslation,
+                withSong, autoNote, null);
+    }
+
+    static Body parts(@Nullable MusicPlayerClient client, AudioTrack track, Lyrics lyrics, int index,
+                      @Nullable String translation, @Nullable String pronunciation, @Nullable String footer,
+                      @Nullable TranslationClient translator, boolean pendingTranslation, boolean withSong,
+                      @Nullable String autoNote, @Nullable TestView test) {
         List<LyricLine> lines = lyrics.synced();
         String previous = lineText(lines, index - 1);
         String current = lineText(lines, index);
@@ -547,6 +629,7 @@ public class LyricsSession {
         StringBuilder text = new StringBuilder();
         text.append(previous.isBlank() ? BLANK : "*" + previous + "*").append('\n');
         text.append("## ").append(current.isBlank() ? REST : current).append('\n');
+        if (test != null) text.append(test.generated()).append('\n');
         if (NO_PRONUNCIATION.equals(pronunciation) || PRONOUNCING_NOTE.equals(pronunciation)) {
             text.append("-# ").append(pronunciation).append('\n');
         } else if (pronunciation != null && !pronunciation.isBlank()) {
@@ -560,6 +643,7 @@ public class LyricsSession {
             text.append(BLANK).append('\n');
         }
         text.append(next.isBlank() ? BLANK : "*" + next + "*");
+        if (test != null) text.append("\n-# ").append(test.score());
         String filler = "-# " + WIDTH_FILLER;
         if (withSong) {
             text.append('\n').append(filler);

@@ -209,10 +209,15 @@ public class AiAutoplay {
         } finally {
             refilling.set(false);
         }
-        if (client.hasJoinedToVoiceChannel() && client.getCurrentPlaying() == null && client.getUpcomingTracks().isEmpty()) {
+        if (shouldLeave(member != null, client.hasJoinedToVoiceChannel(), client.getCurrentPlaying() != null,
+                !client.getUpcomingTracks().isEmpty())) {
             LOGGER.info("ai autoplay found nothing to play, leaving voice channel");
             client.disconnectFromVoiceChannelAndResetTrack();
         }
+    }
+
+    static boolean shouldLeave(boolean requested, boolean joined, boolean playing, boolean hasUpcoming) {
+        return requested && joined && !playing && !hasUpcoming;
     }
 
     private int refillOnce() {

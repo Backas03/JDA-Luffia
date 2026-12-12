@@ -5,6 +5,7 @@ import kr.kro.backas.config.Config;
 import kr.kro.backas.config.LuffiaConfig;
 import club.minnced.discord.jdave.interop.JDaveSessionFactory;
 import kr.kro.backas.music.ai.AiGuard;
+import kr.kro.backas.music.tts.TtsService;
 import kr.kro.backas.music.ai.AiSongResolver;
 import kr.kro.backas.music.ai.AiTrackTagger;
 import kr.kro.backas.music.listening.ListeningStore;
@@ -79,6 +80,7 @@ public class MusicPlayerController extends ListenerAdapter {
     private final LyricsConversions lyricsConversions = new LyricsConversions();
     private final LyricsFeedback lyricsFeedback = new LyricsFeedback();
     private final MotionBanners motionBanners;
+    private final TtsService tts;
     private final ScheduledExecutorService lyricsScheduler;
     private final java.util.concurrent.atomic.AtomicReference<Thread> schedulerThread = new java.util.concurrent.atomic.AtomicReference<>();
     private volatile long schedulerHeartbeat = System.currentTimeMillis();
@@ -92,6 +94,7 @@ public class MusicPlayerController extends ListenerAdapter {
         this.motionBanners = new MotionBanners(Config.get().musicPlayer().motionBanner(), sourceRegistry);
         this.translationClient = new TranslationClient(translatorUrl);
         this.asrClient = new AsrClient(asrUrl);
+        this.tts = TtsService.fromConfig(Config.get().tts(), asrClient);
         if (asrClient.isConfigured()) {
             LOGGER.info("가사 자동 보정용 asr 서버 {}개 등록", asrClient.endpoints().size());
         } else {
@@ -242,6 +245,10 @@ public class MusicPlayerController extends ListenerAdapter {
         return lyricsFeedback;
     }
 
+    public TtsService getTts() {
+        return tts;
+    }
+
     public MotionBanners getMotionBanners() {
         return motionBanners;
     }
@@ -372,6 +379,47 @@ public class MusicPlayerController extends ListenerAdapter {
         return null;
     }
 
+    enum SpeechSlot { HERE, FREE, BUSY }
+
+    static SpeechSlot speechSlot(long joinedChannelId, long connectingChannelId, long targetChannelId) {
+        if (joinedChannelId == targetChannelId) return SpeechSlot.HERE;
+        if (joinedChannelId != 0) return SpeechSlot.BUSY;
+        if (connectingChannelId == targetChannelId) return SpeechSlot.HERE;
+        return connectingChannelId == 0 ? SpeechSlot.FREE : SpeechSlot.BUSY;
+    }
+
+    public @Nullable MusicPlayerClient findSpeechClient(VoiceChannel channel) {
+        long guildId = channel.getGuild().getIdLong();
+        JDA freeBot = null;
+        Guild freeGuild = null;
+        MusicPlayerClient free = null;
+        for (JDA bot : bots) {
+            Guild guild = bot.getGuildById(guildId);
+            if (guild == null) continue;
+            MusicPlayerClient existing = clients.get(clientKey(bot, guild));
+            if (existing == null) {
+                if (freeBot == null) {
+                    freeBot = bot;
+                    freeGuild = guild;
+                }
+                continue;
+            }
+            VoiceChannel joined = existing.getJoinedVoiceChannel();
+            switch (speechSlot(joined == null ? 0 : joined.getIdLong(), existing.getConnectingChannelId(), channel.getIdLong())) {
+                case HERE -> {
+                    return existing;
+                }
+                case FREE -> {
+                    if (free == null) free = existing;
+                }
+                case BUSY -> {
+                }
+            }
+        }
+        if (free != null) return free;
+        return freeBot == null ? null : clientFor(freeBot, freeGuild);
+    }
+
     private static String clientKey(JDA bot, Guild guild) {
         return bot.getSelfUser().getId() + ":" + guild.getId();
     }
@@ -379,7 +427,8 @@ public class MusicPlayerController extends ListenerAdapter {
     private MusicPlayerClient clientFor(JDA bot, Guild guild) {
         return clients.computeIfAbsent(clientKey(bot, guild), k -> {
             LOGGER.info("music client created for {} in {} ({})", bot.getSelfUser().getName(), guild.getName(), guild.getId());
-            return new MusicPlayerClient(bot, guild, sourceRegistry.getAudioPlayerManager(), listeningStore);
+            return new MusicPlayerClient(bot, guild, sourceRegistry.getAudioPlayerManager(), listeningStore,
+                    tts.newPlayback(bot.getSelfUser().getName() + "@" + guild.getId()));
         });
     }
 
@@ -435,6 +484,7 @@ public class MusicPlayerController extends ListenerAdapter {
         for (MusicPlayerClient client : clients.values()) {
             client.shutdownGracefully();
         }
+        tts.shutdown();
         listeningStore.close();
         if (!BotShutdown.stopAll(ownedBots)) {
             LOGGER.warn("some owned bots did not stop within the shutdown timeout");
