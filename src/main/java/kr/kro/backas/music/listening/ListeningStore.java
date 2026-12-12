@@ -14,7 +14,9 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.sql.Types;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -49,6 +51,7 @@ public final class ListeningStore implements AutoCloseable {
                     + " listened_ms INTEGER NOT NULL, PRIMARY KEY (play_id, user_id)) WITHOUT ROWID",
             "CREATE INDEX IF NOT EXISTS play_listener_user ON play_listener(user_id)",
             "CREATE TABLE IF NOT EXISTS opt_out (user_id INTEGER PRIMARY KEY, since INTEGER NOT NULL)");
+    private static final String TRACK_COLUMNS = "t.source, t.identifier, t.title, t.author, t.duration_ms, t.uri, t.isrc, t.song_key";
 
     public record Summary(boolean optedOut, int requests, int listens, long listenedMs) {
     }
@@ -217,6 +220,57 @@ public final class ListeningStore implements AutoCloseable {
                 }
             }
         });
+    }
+
+    public CompletableFuture<ListeningHistory> history(long userId, int limit) {
+        if (!isEnabled() || optedOut.contains(userId)) return CompletableFuture.completedFuture(ListeningHistory.EMPTY);
+        return submit("history", db -> {
+            List<ListeningHistory.Listen> listens = new ArrayList<>();
+            try (PreparedStatement query = db.prepareStatement("SELECT " + TRACK_COLUMNS
+                    + ", p.started_at, l.listened_ms, p.outcome, p.ended_by FROM play_listener l"
+                    + " JOIN play p ON p.id = l.play_id JOIN track t ON t.id = p.track_id"
+                    + " WHERE l.user_id = ? ORDER BY l.play_id DESC LIMIT ?")) {
+                query.setLong(1, userId);
+                query.setInt(2, limit);
+                try (ResultSet rows = query.executeQuery()) {
+                    while (rows.next()) {
+                        Outcome outcome = parse(Outcome.class, rows.getString(11), Outcome.FINISHED);
+                        long endedBy = rows.getLong(12);
+                        boolean endedBySelf = !rows.wasNull() && endedBy == userId;
+                        listens.add(new ListeningHistory.Listen(trackOf(rows), rows.getString(8), rows.getLong(9),
+                                rows.getLong(10), outcome, outcome == Outcome.SKIPPED && endedBySelf));
+                    }
+                }
+            }
+            List<ListeningHistory.Request> requests = new ArrayList<>();
+            try (PreparedStatement query = db.prepareStatement("SELECT " + TRACK_COLUMNS
+                    + ", r.requested_at, r.origin FROM request r JOIN track t ON t.id = r.track_id"
+                    + " WHERE r.user_id = ? ORDER BY r.id DESC LIMIT ?")) {
+                query.setLong(1, userId);
+                query.setInt(2, limit);
+                try (ResultSet rows = query.executeQuery()) {
+                    while (rows.next()) {
+                        requests.add(new ListeningHistory.Request(trackOf(rows), rows.getString(8), rows.getLong(9),
+                                parse(Origin.class, rows.getString(10), Origin.REQUEST)));
+                    }
+                }
+            }
+            return new ListeningHistory(listens, requests);
+        });
+    }
+
+    private static TrackRef trackOf(ResultSet rows) throws SQLException {
+        return new TrackRef(rows.getString(1), rows.getString(2), rows.getString(3), rows.getString(4), rows.getLong(5),
+                rows.getString(6), rows.getString(7));
+    }
+
+    private static <E extends Enum<E>> E parse(Class<E> type, @Nullable String key, E fallback) {
+        if (key == null) return fallback;
+        try {
+            return Enum.valueOf(type, key.toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException e) {
+            return fallback;
+        }
     }
 
     private static long upsertTrack(Connection db, TrackRef track) throws SQLException {

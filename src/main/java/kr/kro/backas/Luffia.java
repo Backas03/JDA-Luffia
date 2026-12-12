@@ -40,6 +40,7 @@ public class Luffia {
         this.commandManager.registerSlashCommand(new SkipSlashCommand());
         this.commandManager.registerSlashCommand(new ShuffleSlashCommand());
         this.commandManager.registerSlashCommand(new AiShuffleSlashCommand());
+        this.commandManager.registerSlashCommand(new AiForYouSlashCommand());
         this.commandManager.registerSlashCommand(new AiAdminSlashCommand());
         this.commandManager.registerSlashCommand(new EqualizerSlashCommand());
         this.commandManager.registerSlashCommand(new KaraokeModeSlashCommand());

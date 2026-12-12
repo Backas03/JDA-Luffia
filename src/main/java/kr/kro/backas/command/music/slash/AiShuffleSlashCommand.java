@@ -137,7 +137,7 @@ public class AiShuffleSlashCommand implements SlashCommandSource {
         }
     }
 
-    private static void sendReasonToOwner(InteractionHook hook, Member member, Throwable error) {
+    static void sendReasonToOwner(InteractionHook hook, Member member, Throwable error) {
         if (member == null || !OwnerUtil.isOwner(member)) return;
         StringBuilder reason = new StringBuilder();
         Throwable current = error;
