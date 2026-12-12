@@ -260,7 +260,7 @@ public final class ListeningStore implements AutoCloseable {
             }
             int requests;
             try (PreparedStatement query = db.prepareStatement(
-                    "SELECT COUNT(*) FROM request WHERE user_id = ? AND requested_at >= ? AND requested_at < ?")) {
+                    "SELECT COUNT(*) FROM request WHERE user_id = ? AND origin = 'request' AND requested_at >= ? AND requested_at < ?")) {
                 query.setLong(1, userId);
                 query.setLong(2, from);
                 query.setLong(3, to);

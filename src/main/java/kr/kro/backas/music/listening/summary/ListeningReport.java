@@ -4,6 +4,7 @@ import kr.kro.backas.music.listening.ListeningStore;
 import kr.kro.backas.music.service.youtube.YoutubeService;
 import org.jetbrains.annotations.Nullable;
 
+import java.text.Normalizer;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -34,6 +35,8 @@ public record ListeningReport(Period.Range range, long totalMs, int tracks, int 
             Map.entry("ballad", "발라드"), Map.entry("edm", "EDM"), Map.entry("jazz", "재즈"),
             Map.entry("classical", "클래식"), Map.entry("ost", "OST"), Map.entry("game", "게임"));
     static final String OTHER = "기타";
+    private static final List<String> SEPARATORS = List.of(" | ", "｜", " / ", " // ");
+    private static final int SHORT_TITLE = 24;
 
     public record Share(String label, double ratio) {
     }
@@ -196,8 +199,19 @@ public record ListeningReport(Period.Range range, long totalMs, int tracks, int 
     }
 
     static String displayTitle(String title) {
-        String cleaned = NOTE.matcher(title).replaceAll("").strip();
-        return cleaned.isEmpty() ? title.strip() : cleaned;
+        String normalized = Normalizer.normalize(title, Normalizer.Form.NFKC).replaceAll("\s+", " ");
+        String cleaned = NOTE.matcher(normalized).replaceAll("").strip();
+        return cleaned.isEmpty() ? normalized.strip() : cleaned;
+    }
+
+    static String shortTitle(String title) {
+        String shortened = title;
+        for (String separator : SEPARATORS) {
+            int at = shortened.indexOf(separator);
+            if (at > 0) shortened = shortened.substring(0, at).strip();
+        }
+        if (shortened.codePointCount(0, shortened.length()) <= SHORT_TITLE) return shortened;
+        return shortened.substring(0, shortened.offsetByCodePoints(0, SHORT_TITLE)).strip() + "…";
     }
 
     private static void addArtwork(List<String> artwork, ListeningStore.ListenRow row) {

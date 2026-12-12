@@ -118,6 +118,7 @@ class ListeningStoreTest {
         ListeningStore store = ListeningStore.open(directory);
         TrackRef art = new TrackRef("spotify", "s1", "Song", "Artist", 200_000, null, null, "https://img/s1.jpg");
         store.recordRequest(art, GUILD, 1L, Origin.REQUEST, 1_500);
+        store.recordRequest(art, GUILD, 1L, Origin.PLAYLIST, 1_600);
         store.recordPlay(new PlayRecord(art, GUILD, Origin.REQUEST, 1L, 1_000, 200_000, Outcome.FINISHED, null, 2,
                 Map.of(1L, 200_000L, 2L, 300_000L)));
         store.recordPlay(new PlayRecord(art, 8L, Origin.REQUEST, 1L, 2_000, 200_000, Outcome.SKIPPED, 1L, 1,
