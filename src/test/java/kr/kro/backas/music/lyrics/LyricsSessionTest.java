@@ -77,4 +77,38 @@ class LyricsSessionTest {
                 "footer", null, false, false, null).getContent();
         assertTrue(text.startsWith("*君の声*\n## ごまかして笑っていくよ\n-# 해석 중\n-# 속이며 웃어 나갈게\n"), text);
     }
+
+    @Test
+    void testModePutsTheGeneratedLineUnderTheCurrentLineAndTheScoreAtTheBottom() {
+        List<LyricLine> original = List.of(new LyricLine(0, "가나다"), new LyricLine(1000, "라마바사"), new LyricLine(2000, "아자차"));
+        Lyrics lyrics = new Lyrics("t", "a", null, original, false);
+        LyricsComparison comparison = LyricsComparison.of(original,
+                List.of(new LyricLine(0, "가나다 라마하사"), new LyricLine(2000, "아자차")));
+
+        LyricsSession.TestView test = LyricsSession.testView(comparison, LyricsSession.TEST_PENDING_NOTE, 1);
+        String text = LyricsSession.parts(null, null, lyrics, 1, null, null, "footer", null, false, false, null, test).lyrics();
+
+        assertEquals("*가나다*\n## 라마바사\n라마__**하**__사\n​\n*아자차*\n-# CER 25.0% · 누적 14.3%", text);
+    }
+
+    @Test
+    void testModeKeepsItsRowsWhileTheGeneratedLyricsAreStillComing() {
+        LyricsSession.TestView pending = LyricsSession.testView(null, LyricsSession.TEST_PENDING_NOTE, 1);
+        LyricsComparison comparison = LyricsComparison.of(
+                List.of(new LyricLine(0, "가나다"), new LyricLine(1000, "")), List.of(new LyricLine(0, "가나다")));
+
+        assertEquals(new LyricsSession.TestView("-# AI 가사 생성 중", "CER -"), pending);
+        assertEquals(new LyricsSession.TestView(LyricsSession.SLOT_BLANK, "CER -"), LyricsSession.testView(comparison, "", -1));
+        assertEquals(new LyricsSession.TestView(LyricsSession.SLOT_BLANK, "CER - · 누적 0.0%"),
+                LyricsSession.testView(comparison, "", 1));
+    }
+
+    @Test
+    void withoutTestModeTheLyricsLookTheSame() {
+        Lyrics lyrics = new Lyrics("t", "a", null,
+                List.of(new LyricLine(0, "first"), new LyricLine(1000, "second"), new LyricLine(2000, "third")), false);
+
+        assertEquals(LyricsSession.parts(null, null, lyrics, 1, null, null, "footer", null, false, false, null),
+                LyricsSession.parts(null, null, lyrics, 1, null, null, "footer", null, false, false, null, null));
+    }
 }

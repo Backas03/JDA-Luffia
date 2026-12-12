@@ -84,6 +84,7 @@ public class MusicPlayerClient {
     private volatile MessageChannel lyricsChannel;
     private volatile long lyricsOffsetMs = LyricsSession.DEFAULT_OFFSET_MS;
     private volatile boolean showingPronunciation;
+    private volatile boolean lyricsTestMode;
     private volatile long connectRequestedAt;
     private volatile TrackCard trackCard;
     private volatile MessageChannel sessionHomeChannel;
@@ -317,6 +318,15 @@ public class MusicPlayerClient {
         lyricsChannel = null;
         lyricsOffsetMs = LyricsSession.DEFAULT_OFFSET_MS;
         showingPronunciation = false;
+        lyricsTestMode = false;
+    }
+
+    public boolean isLyricsTestMode() {
+        return lyricsTestMode;
+    }
+
+    public void setLyricsTestMode(boolean testing) {
+        this.lyricsTestMode = testing;
     }
 
     public boolean isShowingPronunciation() {
