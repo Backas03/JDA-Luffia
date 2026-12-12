@@ -39,6 +39,15 @@ class AiAutoplayTest {
     }
 
     @Test
+    void leavesOnlyWhenAListenerAskedForMusicAndNothingIsLeft() {
+        assertEquals(true, AiAutoplay.shouldLeave(true, true, false, false), "곡 요청이 있었고 틀 곡이 없으면 나가야 합니다");
+        assertEquals(false, AiAutoplay.shouldLeave(false, true, false, false), "TTS 로만 들어온 봇은 나가면 안 됩니다");
+        assertEquals(false, AiAutoplay.shouldLeave(true, true, true, false), "재생 중이면 나가면 안 됩니다");
+        assertEquals(false, AiAutoplay.shouldLeave(true, true, false, true), "다음 곡이 있으면 나가면 안 됩니다");
+        assertEquals(false, AiAutoplay.shouldLeave(true, false, false, false), "들어와 있지 않으면 할 일이 없습니다");
+    }
+
+    @Test
     void seedsAreNotRepeated() {
         List<SessionTrack> session = List.of(track("same", false, Role.PLAYED), track("same", false, Role.PLAYING));
         assertEquals(List.of("same"), ids(AiAutoplay.seeds(session, 2, new Random(1))));
