@@ -28,6 +28,7 @@ import kr.kro.backas.music.listening.PlayTracker;
 import kr.kro.backas.music.listening.TrackRef;
 import kr.kro.backas.music.lyrics.LyricsPresenter;
 import kr.kro.backas.music.lyrics.LyricsSession;
+import kr.kro.backas.music.tts.TtsPlayback;
 import net.dv8tion.jda.api.Permission;
 import net.dv8tion.jda.api.entities.channel.concrete.ThreadChannel;
 import net.dv8tion.jda.api.entities.channel.middleman.AudioChannel;
@@ -94,11 +95,16 @@ public class MusicPlayerClient {
     private final EncoderVolume volume;
     private final ListeningStore listeningStore;
     private final PlayTracker playTracker;
+    private final TtsPlayback tts;
+    private final AudioForwarder forwarder;
+    private volatile long connectingChannelId;
     private volatile long listeningChannelId;
     private boolean filterInstalled;
 
-    public MusicPlayerClient(JDA musicBot, Guild guild, AudioPlayerManager sharedAudioPlayerManager, ListeningStore listeningStore) {
+    public MusicPlayerClient(JDA musicBot, Guild guild, AudioPlayerManager sharedAudioPlayerManager, ListeningStore listeningStore,
+                             TtsPlayback tts) {
         this.musicBot = musicBot;
+        this.tts = tts;
         this.guildId = guild.getIdLong();
         this.listeningStore = listeningStore;
         this.playTracker = new PlayTracker(this.guildId, listeningStore::recordPlay, this::presentListeners);
@@ -133,7 +139,9 @@ public class MusicPlayerClient {
         this.audioPlayer.addListener(trackHandler);
 
         AudioManager audioManager = guild.getAudioManager();
-        audioManager.setSendingHandler(new AudioForwarder(this));
+        this.forwarder = new AudioForwarder(this);
+        audioManager.setSendingHandler(forwarder);
+        tts.install(audioManager);
         audioManager.setConnectionListener(new ConnectionListener() {
             @Override
             public void onStatusChange(@NotNull ConnectionStatus status) {
@@ -151,6 +159,10 @@ public class MusicPlayerClient {
 
     public JDA getMusicBot() {
         return musicBot;
+    }
+
+    public TtsPlayback tts() {
+        return tts;
     }
 
     public long getGuildId() {
@@ -785,7 +797,12 @@ public class MusicPlayerClient {
         }
         VoiceChannel own = musicBot.getVoiceChannelById(channel.getIdLong());
         connectRequestedAt = System.currentTimeMillis();
+        connectingChannelId = channel.getIdLong();
         manager.openAudioConnection(own == null ? channel : own);
+    }
+
+    public long getConnectingChannelId() {
+        return isConnecting() ? connectingChannelId : 0;
     }
 
     private boolean isConnecting() {
@@ -805,6 +822,7 @@ public class MusicPlayerClient {
 
     public void resetSession() {
         connectRequestedAt = 0;
+        tts.clear();
         trackCard = null;
         sessionHomeChannel = null;
         autoplay.reset();
@@ -822,6 +840,8 @@ public class MusicPlayerClient {
     }
 
     public void shutdownGracefully() {
+        tts.shutdown();
+        forwarder.close();
         musicTrack.reset();
         audioPlayer.destroy();
     }

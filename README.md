@@ -38,6 +38,7 @@ asr:
 | ``music-player.motion-banner.*`` | 곡 카드 배너를 움짤로 교체 (Spotify Canvas, 없으면 유튜브에서 가장 많이 다시 본 장면). ffmpeg 필요, 경로는 ``ffmpeg``, 형식은 ``format`` (``webp``·``gif``), 유튜브 장면 수는 ``scenes`` |
 | ``llm.*`` | 가사 번역·AI 서버. 아래 "가사 번역" |
 | ``asr.endpoints`` | 가사 싱크 보정·AI 가사 변환·AI 가사 전사. 아래 "ASR 서버" |
+| ``tts.*`` | 채팅 읽어 주기. 아래 "TTS" |
 
 모든 키는 ``LUFFIA_<경로>`` 환경 변수로 덮어쓸 수 있습니다 (예: ``LUFFIA_DISCORD_TOKEN``, 목록은 쉼표 구분). ``llm.endpoints``, ``asr.endpoints`` 는 파일에만 적을 수 있습니다.
 
@@ -86,6 +87,9 @@ https://github.com/user-attachments/assets/5cb94339-9e2c-490b-86a9-42d63d0af4d4
 | ``/가사 (모드) (오프셋)`` | 실시간·전체 가사 표시, 싱크 조정(ms) |
 | ``/가사발음`` | 실시간 일본어 가사 아래 한국어 발음 켜기·끄기 |
 | ``/청취기록 (동작)`` | 내 청취 기록 수집 켜기·끄기, 기록 삭제 |
+| ``/tts-채널지정`` | 이 채널의 메시지를 작성자가 있는 음성채널에서 읽어 주기 (다시 쓰면 해제, 채널 관리 권한) |
+| ``/tts-목소리학습동의`` | 음성채널에서 내 목소리를 학습하도록 동의 (다시 쓰면 철회하고 학습한 목소리 삭제) |
+| ``/tts-목소리변경 <내목소리·기본>`` | 내 메시지를 내 목소리 또는 기본 목소리로 읽기 |
 | ``/ai관리 <켜기·끄기·상태·디버그·테스트모드 가사생성>`` | AI 기능 관리, 원본 가사와 AI 생성 가사 비교(CER) (제작자 전용) |
 | ``/나가기`` | 대기열 초기화 후 퇴장 |
 | ``/도움말`` | 도움말 |
@@ -205,6 +209,16 @@ python tools/asr_eval.py --dir songs --endpoint whisper=http://gpu-pc-1:8000 --e
 | ``BACKEND=llamacpp`` Q8_0 (RX 7800 XT, Vulkan) | 3.0% | 7.7% | 7.2% | 6~9초 |
 
 힌트 없이 일본어 곡을 넣으면 ``off`` 기준 12.4% 로 떨어지므로 Java 가 보내는 언어 힌트가 중요합니다.
+
+### TTS
+``/tts-채널지정`` 을 쓴 채널에 올라오는 메시지를 작성자가 들어가 있는 음성채널에서 읽어 줍니다. 노래가 나오는 중이면 노래 소리를 줄이고 함께 섞어 보냅니다. qwentts.cpp ``tts-server`` 처럼 OpenAI 호환 ``/v1/audio/speech`` (pcm) 를 주는 서버 주소를 적으면 켜집니다.
+```yaml
+tts:
+  url: http://gpu-pc-2:8179
+```
+목소리·언어·음량은 ``tts.voice``, ``tts.language``, ``tts.gain``, ``tts.music-gain`` 으로 바꿉니다. AI 서버 런처(``~/ai-server.sh``)는 ``~/.config/ai-server.env`` 에 ``export TTS_ENABLED=1`` 을 적으면 ``~/qwentts.cpp`` 의 ``tts-server`` 를 Vulkan 으로 ``8179`` 포트에 함께 띄웁니다. 모델은 Q8_0 을 씁니다 (Q4_K_M 은 끝없이 생성함).
+
+``tts.clone-url`` 에 Base 모델을 띄운 두 번째 ``tts-server`` 주소를 적으면 내 목소리로 읽기가 켜집니다. ``/tts-목소리학습동의`` 를 쓴 사람의 목소리만 녹음해 ``tts.voices-dir`` (기본 ``data/tts-voices``) 에 보관합니다. 가장 좋은 10초 이내 조각 하나를 ``asr`` 서버로 받아쓴 글과 함께 복제 서버에 등록하고, 받아쓰기가 아직 없으면 소리만 등록했다가 글이 생기면 다시 등록합니다. 한 번 더 쓰면 학습을 멈추고 저장된 목소리와 받아쓴 글을 지웁니다.
 
 ### 로그
 ``logs/luffia.log`` (매일·크기별 분할, 14일 보관) 와 ``logs/luffia-error.log`` (WARN 이상) 에 기록합니다. ``config.yaml`` 의 ``logging.dir``, ``logging.level``, ``logging.console`` 로 위치·레벨·콘솔 출력을 바꿉니다.

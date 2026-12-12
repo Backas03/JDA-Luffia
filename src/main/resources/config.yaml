@@ -124,3 +124,16 @@ logging:
   dir: logs
   level: INFO
   console: true
+
+tts:
+  url: ""
+  voice: sohee
+  language: Korean
+  max-chars: 200
+  max-queue: 5
+  gain: 1.0
+  music-gain: 0.5
+  timeout-seconds: 30
+  store: data/tts-channels.json
+  clone-url: ""
+  voices-dir: data/tts-voices

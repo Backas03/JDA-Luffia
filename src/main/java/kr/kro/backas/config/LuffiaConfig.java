@@ -14,7 +14,8 @@ public record LuffiaConfig(Bot bot,
                            Cache cache,
                            Listening listening,
                            Scheduler scheduler,
-                           Logging logging) {
+                           Logging logging,
+                           Tts tts) {
 
     public boolean isServiceGuild(long guildId) {
         List<Long> service = discord.serviceGuilds();
@@ -144,6 +145,17 @@ public record LuffiaConfig(Bot bot,
         public Logging {
             dir = dir == null || dir.isBlank() ? "logs" : dir.trim();
             level = level == null || level.isBlank() ? "INFO" : level.trim();
+        }
+    }
+
+    public record Tts(String url, String voice, String language, int maxChars, int maxQueue, double gain, double musicGain,
+                      int timeoutSeconds, String store, String cloneUrl, String voicesDir) {
+        public boolean enabled() {
+            return url != null && !url.isBlank();
+        }
+
+        public boolean cloningEnabled() {
+            return enabled() && cloneUrl != null && !cloneUrl.isBlank();
         }
     }
 

@@ -11,6 +11,7 @@ import kr.kro.backas.music.CardIcons;
 import kr.kro.backas.music.MusicListener;
 import kr.kro.backas.music.MusicPlayerController;
 import kr.kro.backas.music.source.MusicSourceRegistry;
+import kr.kro.backas.music.tts.TtsMessageListener;
 import kr.kro.backas.config.LuffiaConfig;
 import net.dv8tion.jda.api.JDA;
 import net.dv8tion.jda.api.entities.Activity;
@@ -44,6 +45,9 @@ public class Luffia {
         this.commandManager.registerSlashCommand(new KaraokeModeSlashCommand());
         this.commandManager.registerSlashCommand(new PronunciationSlashCommand());
         this.commandManager.registerSlashCommand(new ListeningSlashCommand());
+        this.commandManager.registerSlashCommand(new TtsChannelSlashCommand());
+        this.commandManager.registerSlashCommand(new TtsVoiceConsentSlashCommand());
+        this.commandManager.registerSlashCommand(new TtsVoiceSelectSlashCommand());
         this.commandManager.registerSlashCommand(new HelpSlashCommand());
         this.commandManager.commitSlashCommands();
 
@@ -78,6 +82,9 @@ public class Luffia {
         discordAPI.addEventListener(this.musicPlayerController);
         discordAPI.addEventListener(this.musicPlayerController.getLyricsExpansions());
         discordAPI.addEventListener(this.musicPlayerController.getLyricsConversions());
+        if (this.musicPlayerController.getTts().isEnabled()) {
+            discordAPI.addEventListener(new TtsMessageListener(this.musicPlayerController));
+        }
 
         this.discordAPI.addEventListener(new MusicListener());
         this.discordAPI.getPresence().setActivity(Activity.playing("/도움말 또는 !도움말  명령어로 기능 확인"));
