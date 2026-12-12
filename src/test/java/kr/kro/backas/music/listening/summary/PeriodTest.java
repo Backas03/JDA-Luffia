@@ -39,6 +39,14 @@ class PeriodTest {
     }
 
     @Test
+    void todayIsJustToday() {
+        Period.Range range = Period.TODAY.range(NOW);
+        assertEquals(day(2026, 12, 11), range.from());
+        assertEquals(day(2026, 12, 12), range.to());
+        assertEquals("2026.12.11", range.dates());
+    }
+
+    @Test
     void unknownKeysFallBackToTheDefault() {
         assertEquals(Period.DEFAULT, Period.of(null));
         assertEquals(Period.DEFAULT, Period.of("nope"));

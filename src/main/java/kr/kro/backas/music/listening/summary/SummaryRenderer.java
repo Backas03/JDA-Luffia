@@ -23,8 +23,11 @@ public final class SummaryRenderer {
     private static final int TOP_ART = 76;
     private static final int AVATAR = 64;
     private static final float AI_SIZE = 30;
-    private static final int AI_LINES = 3;
+    private static final float AI_SIZE_SMALL = 26;
+    private static final int AI_LINES = 4;
     private static final double[][] BAYER = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
+    private static final int BLUR_SIZE = 150;
+    private static final int BLUR_RADIUS = 5;
     private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("M월 d일");
 
     public enum Page {
@@ -69,6 +72,7 @@ public final class SummaryRenderer {
     private final List<BufferedImage> topArts = new ArrayList<>();
     private final List<BufferedImage> avatars = new ArrayList<>();
     private final List<String> aiLines;
+    private final float aiSize;
     private final BufferedImage[] backgrounds = new BufferedImage[Page.values().length];
 
     public SummaryRenderer(Input input) {
@@ -87,7 +91,9 @@ public final class SummaryRenderer {
             BufferedImage avatar = ranker != null && ranker.avatar() != null ? ranker.avatar() : letterAvatar(nameAt(i), i);
             avatars.add(SummaryImages.rounded(avatar, AVATAR, AVATAR));
         }
-        this.aiLines = SummaryCanvas.wrap(input.copy().text(), AI_SIZE, false, WIDTH - 400 - M, AI_LINES);
+        List<String> lines = SummaryCanvas.wrap(input.copy().text(), AI_SIZE, false, WIDTH - 400 - M, Integer.MAX_VALUE);
+        this.aiSize = lines.size() <= AI_LINES ? AI_SIZE : AI_SIZE_SMALL;
+        this.aiLines = lines.size() <= AI_LINES ? lines : SummaryCanvas.wrap(input.copy().text(), AI_SIZE_SMALL, false, WIDTH - 400 - M, AI_LINES + 1);
     }
 
     public BufferedImage frame(Page page, int index) {
@@ -121,7 +127,7 @@ public final class SummaryRenderer {
         c.text(input.copy().persona(), tx + 16 * (1 - pa), 88, personaSize, true, SummaryCanvas.alpha(style.accent(), pa));
         for (int i = 0; i < aiLines.size(); i++) {
             double la = SummaryCanvas.ease((t - 0.45 - i * 0.12) / 0.4);
-            c.text(aiLines.get(i), tx + 16 * (1 - la), 162 + i * 44, AI_SIZE, false, SummaryCanvas.alpha(SummaryStyle.BODY, la));
+            c.text(aiLines.get(i), tx + 16 * (1 - la), 162 + i * (aiSize + 14), aiSize, false, SummaryCanvas.alpha(SummaryStyle.BODY, la));
         }
         String[] labels = {"총 청취", "들은 곡", "직접 신청"};
         long[] values = {report.totalMs() / 60_000, report.plays(), report.requests()};
@@ -239,9 +245,18 @@ public final class SummaryRenderer {
             double y = 44 + (i / 2) * 300 + 20 * (1 - p);
             c.panel(x, y, x + bw, y + 282, ia, 22);
             c.text(tiles[i][0], x + 24, y + 26, 23, false, SummaryCanvas.alpha(SummaryStyle.SUB, ia));
-            float size = SummaryCanvas.shrink(tiles[i][1], 40, 24, true, bw - 48);
-            c.text(SummaryCanvas.fit(tiles[i][1], size, true, bw - 48), x + 24, y + 120, size, true, SummaryCanvas.alpha(SummaryStyle.TEXT, ia));
-            c.text(SummaryCanvas.fit(tiles[i][2], 24, false, bw - 48), x + 24, y + 200, 24, false, SummaryCanvas.alpha(style.accent(), ia));
+            float size = SummaryCanvas.shrink(tiles[i][1], 40, 32, true, bw - 48);
+            Color big = SummaryCanvas.alpha(SummaryStyle.TEXT, ia);
+            if (SummaryCanvas.width(tiles[i][1], size, true) <= bw - 48) {
+                c.text(tiles[i][1], x + 24, y + 120, size, true, big);
+            } else {
+                List<String> lines = SummaryCanvas.wrap(tiles[i][1], 32, true, bw - 48, 2);
+                for (int l = 0; l < lines.size(); l++) c.text(lines.get(l), x + 24, y + 94 + l * 44, 32, true, big);
+            }
+            List<String> small = SummaryCanvas.wrap(tiles[i][2], 24, false, bw - 48, 2);
+            for (int l = 0; l < small.size(); l++) {
+                c.text(small.get(l), x + 24, y + (small.size() > 1 ? 190 : 200) + l * 32, 24, false, SummaryCanvas.alpha(style.accent(), ia));
+            }
         }
         double lx = M + colw + 44;
         double ta = SummaryCanvas.ease((t - 0.3) / 0.3);
@@ -280,7 +295,7 @@ public final class SummaryRenderer {
                         session == null ? "" : session.start().format(DAY) + " " + Formats.timeOfDay(session.start().getHour())},
                 report.range().from() <= 0
                         ? new String[]{"들은 곡 수", Formats.count(report.tracks()) + "곡", "재생 " + Formats.count(report.plays()) + "번"}
-                        : new String[]{"새로 만난 곡", report.newTracks() + "곡", topNew == null ? "" : topNew.title() + " " + topNew.count() + "번"},
+                        : new String[]{"새로 만난 곡", report.newTracks() + "곡", topNew == null ? "" : ListeningReport.shortTitle(topNew.title()) + " " + topNew.count() + "번"},
                 {"제일 빨리 넘긴 곡", skip == null ? "없음" : skip.title(), skip == null ? "넘긴 곡이 없어요" : "평균 " + Formats.seconds(skip.averageMs())}
         };
     }
@@ -431,19 +446,41 @@ public final class SummaryRenderer {
 
     private BufferedImage blurredArt() {
         BufferedImage source = input.hero() != null ? input.hero() : placeholder(0);
-        BufferedImage small = SummaryImages.scaled(source, 20, 20);
-        BufferedImage current = small;
-        int size = 20;
+        int size = BLUR_SIZE;
+        BufferedImage current = blur(SummaryImages.scaled(source, size, size));
         while (size < WIDTH) {
             size = Math.min(WIDTH, size * 2);
             BufferedImage next = new BufferedImage(size, size, BufferedImage.TYPE_INT_RGB);
             Graphics2D g = next.createGraphics();
-            g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+            g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
             g.drawImage(current, 0, 0, size, size, null);
             g.dispose();
             current = next;
         }
         return current;
+    }
+
+    private static BufferedImage blur(BufferedImage image) {
+        int size = image.getWidth();
+        int[] pixels = ((DataBufferInt) image.getRaster().getDataBuffer()).getData();
+        float[][] channels = new float[3][pixels.length];
+        for (int i = 0; i < pixels.length; i++) {
+            channels[0][i] = (pixels[i] >> 16) & 0xff;
+            channels[1][i] = (pixels[i] >> 8) & 0xff;
+            channels[2][i] = pixels[i] & 0xff;
+        }
+        for (float[] channel : channels) {
+            for (int pass = 0; pass < 3; pass++) {
+                SummaryCanvas.boxBlur(channel, size, size, BLUR_RADIUS, true);
+                SummaryCanvas.boxBlur(channel, size, size, BLUR_RADIUS, false);
+            }
+        }
+        BufferedImage out = new BufferedImage(size, size, BufferedImage.TYPE_INT_RGB);
+        int[] blurred = ((DataBufferInt) out.getRaster().getDataBuffer()).getData();
+        for (int i = 0; i < blurred.length; i++) {
+            blurred[i] = (channel(channels[0][i]) << 16) | (channel(channels[1][i]) << 8) | channel(channels[2][i]);
+        }
+        return out;
     }
 
     private static int channel(double value) {

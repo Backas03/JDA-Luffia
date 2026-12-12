@@ -10,6 +10,7 @@ import kr.kro.backas.music.listening.summary.ListeningSummaries;
 import kr.kro.backas.music.listening.summary.Period;
 import kr.kro.backas.music.listening.summary.SummaryEncoder;
 import kr.kro.backas.music.listening.summary.SummaryRenderer;
+import net.dv8tion.jda.api.components.MessageTopLevelComponent;
 import net.dv8tion.jda.api.components.actionrow.ActionRow;
 import net.dv8tion.jda.api.components.buttons.Button;
 import net.dv8tion.jda.api.components.container.Container;
@@ -19,9 +20,11 @@ import net.dv8tion.jda.api.components.mediagallery.MediaGalleryItem;
 import net.dv8tion.jda.api.components.selections.SelectOption;
 import net.dv8tion.jda.api.components.selections.StringSelectMenu;
 import net.dv8tion.jda.api.components.textdisplay.TextDisplay;
+import net.dv8tion.jda.api.Permission;
 import net.dv8tion.jda.api.entities.Guild;
 import net.dv8tion.jda.api.entities.Member;
 import net.dv8tion.jda.api.entities.Message;
+import net.dv8tion.jda.api.entities.channel.middleman.GuildMessageChannel;
 import net.dv8tion.jda.api.events.interaction.command.SlashCommandInteractionEvent;
 import net.dv8tion.jda.api.events.interaction.component.ButtonInteractionEvent;
 import net.dv8tion.jda.api.events.interaction.component.GenericComponentInteractionCreateEvent;
@@ -43,9 +46,8 @@ import java.awt.Color;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.Locale;
-import java.util.Objects;
-import java.util.function.Function;
 
 public class ListeningSummarySlashCommand extends ListenerAdapter implements SlashCommandSource {
     private static final Logger LOGGER = LoggerFactory.getLogger(ListeningSummarySlashCommand.class);
@@ -97,23 +99,70 @@ public class ListeningSummarySlashCommand extends ListenerAdapter implements Sla
         OptionMapping option = event.getOption(PERIOD_ARGUMENT);
         Period period = Period.of(option == null ? null : option.getAsString());
         long owner = member.getIdLong();
-        event.deferReply(true).queue(hook -> generate(hook, guild, member, period, status -> progress(status, owner, period, null)),
+        event.deferReply(false).queue(hook -> generate(hookTarget(hook), guild, member, period),
                 e -> LOGGER.debug("failed to defer the listening summary", e));
     }
 
-    private void generate(InteractionHook hook, Guild guild, Member member, Period period, Function<String, Container> progressView) {
+    interface Target {
+        CompletableFuture<?> show(MessageTopLevelComponent view, @Nullable List<FileUpload> files);
+    }
+
+    static Target hookTarget(InteractionHook hook) {
+        return (view, files) -> {
+            var edit = hook.editOriginalComponents(view).useComponentsV2(true);
+            return (files == null ? edit : edit.setFiles(files)).submit();
+        };
+    }
+
+    static Target messageTarget(Message message) {
+        return (view, files) -> {
+            var edit = message.editMessageComponents(view).useComponentsV2(true);
+            return (files == null ? edit : edit.setFiles(files)).submit();
+        };
+    }
+
+    private static final class Sequence {
+        private final Target target;
+        private CompletableFuture<?> tail = CompletableFuture.completedFuture(null);
+        private boolean finished;
+
+        Sequence(Target target) {
+            this.target = target;
+        }
+
+        synchronized void progress(MessageTopLevelComponent view) {
+            if (!finished) enqueue(view, null);
+        }
+
+        synchronized CompletableFuture<?> finish(MessageTopLevelComponent view, List<FileUpload> files) {
+            if (finished) return tail;
+            finished = true;
+            return enqueue(view, files);
+        }
+
+        private CompletableFuture<?> enqueue(MessageTopLevelComponent view, @Nullable List<FileUpload> files) {
+            CompletableFuture<?> next = tail.handle((result, error) -> null).thenCompose(ignored -> target.show(view, files));
+            tail = next.handle((result, error) -> {
+                if (error != null) LOGGER.debug("listening summary edit failed", error);
+                return null;
+            });
+            return next;
+        }
+    }
+
+    private void generate(Target target, Guild guild, Member member, Period period) {
         long owner = member.getIdLong();
-        SequentialHookEditor editor = new SequentialHookEditor(hook);
-        summaries().build(guild, member, period, status -> editor.edit(progressView.apply(status))).whenComplete((built, error) -> {
+        Sequence sequence = new Sequence(target);
+        summaries().build(guild, member, period, status -> sequence.progress(progress(status))).whenComplete((built, error) -> {
             if (error != null) {
                 LOGGER.warn("could not build the listening summary for {}", owner, error);
-                fail(editor, hook, owner, period);
+                sequence.finish(failure(owner, period), List.of());
                 return;
             }
             try {
                 if (built.isEmpty()) {
-                    Container empty = notice(built.range().title() + " 동안 들은 기록이 없습니다. 노래봇으로 노래를 들으면 기록이 쌓입니다.", owner, period);
-                    editor.finish(() -> hook.editOriginalComponents(empty).useComponentsV2(true).setFiles().submit());
+                    sequence.finish(notice(built.range().title() + " 동안 들은 기록이 없습니다. 노래봇으로 노래를 들으면 기록이 쌓입니다.", owner, period),
+                            List.of());
                     return;
                 }
                 List<FileUpload> files = new ArrayList<>();
@@ -123,34 +172,27 @@ public class ListeningSummarySlashCommand extends ListenerAdapter implements Sla
                     names.add(page.fileName());
                 }
                 Color accent = built.style() == null ? MusicEmbeds.PRIMARY : built.style().accent();
-                Container done = view(owner, period, SummaryRenderer.Page.SUMMARY, names, accent, false, null);
-                editor.finish(() -> hook.editOriginalComponents(done).useComponentsV2(true).setFiles(files).submit()
+                sequence.finish(view(owner, period, SummaryRenderer.Page.SUMMARY, names, accent), files)
                         .whenComplete((sent, e) -> {
                             if (e == null) return;
                             LOGGER.warn("failed to send the listening summary: {}", e.toString());
-                            hook.editOriginalComponents(failure(owner, period)).useComponentsV2(true).setFiles()
-                                    .queue(null, f -> LOGGER.debug("failed to report a summary error", f));
-                        }));
+                            target.show(failure(owner, period), List.of());
+                        });
             } catch (RuntimeException e) {
                 LOGGER.warn("could not show the listening summary for {}", owner, e);
-                fail(editor, hook, owner, period);
+                sequence.finish(failure(owner, period), List.of());
             }
         });
-    }
-
-    private static void fail(SequentialHookEditor editor, InteractionHook hook, long owner, Period period) {
-        Container failure = failure(owner, period);
-        editor.finish(() -> hook.editOriginalComponents(failure).useComponentsV2(true).setFiles().submit());
     }
 
     private static Container failure(long owner, Period period) {
         return notice("요약을 만들지 못했습니다. 잠시 뒤 다시 시도해 주세요.", owner, period);
     }
 
-    static Container progress(String status, long owner, Period period, @Nullable Color accent) {
-        return Container.of(TextDisplay.of("### " + period.label() + " 청취 요약\n-# " + status),
-                        ActionRow.of(periodMenu(owner, period, SummaryRenderer.Page.SUMMARY, true)))
-                .withAccentColor(accent == null ? MusicEmbeds.PRIMARY : accent);
+    private static final String STARTING = "시작하는 중…";
+
+    static TextDisplay progress(String status) {
+        return TextDisplay.of("-# " + status);
     }
 
     private ListeningSummaries summaries() {
@@ -166,24 +208,22 @@ public class ListeningSummarySlashCommand extends ListenerAdapter implements Sla
         }
     }
 
-    static Container view(long owner, Period period, SummaryRenderer.Page page, List<String> files, Color accent, boolean busy,
-                          @Nullable String status) {
+    static Container view(long owner, Period period, SummaryRenderer.Page page, List<String> files, Color accent) {
         List<ContainerChildComponent> children = new ArrayList<>();
         String file = fileFor(files, page);
         if (file != null) children.add(MediaGallery.of(MediaGalleryItem.fromUrl("attachment://" + file)));
-        if (status != null) children.add(TextDisplay.of("-# " + status));
         List<Button> tabs = new ArrayList<>();
         for (SummaryRenderer.Page tab : SummaryRenderer.Page.values()) {
-            String id = String.join(SEPARATOR, PREFIX, TAB, tab.name(), String.valueOf(owner), period.key(), hex(accent));
+            String id = String.join(SEPARATOR, PREFIX, TAB, tab.name(), String.valueOf(owner), period.key(), hex(accent), kinds(files));
             Button button = tab == page ? Button.primary(id, tab.label()) : Button.secondary(id, tab.label());
-            tabs.add(busy || fileFor(files, tab) == null ? button.asDisabled() : button);
+            tabs.add(fileFor(files, tab) == null ? button.asDisabled() : button);
         }
         children.add(ActionRow.of(tabs));
-        children.add(ActionRow.of(periodMenu(owner, period, page, busy)));
+        children.add(ActionRow.of(periodMenu(owner, period, page)));
         return Container.of(children).withAccentColor(accent);
     }
 
-    static StringSelectMenu periodMenu(long owner, Period selected, SummaryRenderer.Page page, boolean busy) {
+    static StringSelectMenu periodMenu(long owner, Period selected, SummaryRenderer.Page page) {
         ZonedDateTime now = ZonedDateTime.now(Period.ZONE);
         List<SelectOption> options = new ArrayList<>();
         for (Period period : Period.values()) {
@@ -192,15 +232,14 @@ public class ListeningSummarySlashCommand extends ListenerAdapter implements Sla
                     .withDescription(range.dates())
                     .withDefault(period == selected));
         }
-        StringSelectMenu menu = StringSelectMenu.create(String.join(SEPARATOR, PREFIX, PERIOD, String.valueOf(owner), page.name()))
-                .setPlaceholder(busy ? "요약을 만드는 중…" : "기간 선택")
+        return StringSelectMenu.create(String.join(SEPARATOR, PREFIX, PERIOD, String.valueOf(owner), page.name()))
+                .setPlaceholder("기간 선택")
                 .addOptions(options)
                 .build();
-        return busy ? menu.asDisabled() : menu;
     }
 
     private static Container notice(String text, long owner, Period period) {
-        return Container.of(TextDisplay.of(text), ActionRow.of(periodMenu(owner, period, SummaryRenderer.Page.SUMMARY, false)))
+        return Container.of(TextDisplay.of(text), ActionRow.of(periodMenu(owner, period, SummaryRenderer.Page.SUMMARY)))
                 .withAccentColor(MusicEmbeds.PRIMARY);
     }
 
@@ -233,7 +272,7 @@ public class ListeningSummarySlashCommand extends ListenerAdapter implements Sla
     @Override
     public void onButtonInteraction(@NotNull ButtonInteractionEvent event) {
         String[] parts = parse(event.getComponentId());
-        if (parts == null || !TAB.equals(parts[1]) || parts.length < 6) return;
+        if (parts == null || !TAB.equals(parts[1]) || parts.length < 7) return;
         if (!isOwner(event, parts[3])) return;
         SummaryRenderer.Page page;
         try {
@@ -243,10 +282,14 @@ public class ListeningSummarySlashCommand extends ListenerAdapter implements Sla
             return;
         }
         Color accent = new Color(Integer.parseInt(parts[5], 16));
-        List<String> files = attachmentNames(event.getMessage());
-        event.editComponents(view(event.getUser().getIdLong(), Period.of(parts[4]), page, files, accent, false, null))
+        List<String> files = files(parts[6]);
+        long clicked = event.getTimeCreated().toInstant().toEpochMilli();
+        long reached = System.currentTimeMillis();
+        event.editComponents(view(event.getUser().getIdLong(), Period.of(parts[4]), page, files, accent))
                 .useComponentsV2(true)
-                .queue(null, e -> LOGGER.debug("failed to switch the summary page", e));
+                .queue(done -> LOGGER.info("listening summary tab {}: reached the bot {}ms after the click, discord answered in {}ms",
+                                page, reached - clicked, System.currentTimeMillis() - reached),
+                        e -> LOGGER.debug("failed to switch the summary page", e));
     }
 
     @Override
@@ -267,27 +310,44 @@ public class ListeningSummarySlashCommand extends ListenerAdapter implements Sla
             return;
         }
         Period period = Period.of(event.getValues().get(0));
-        List<String> files = attachmentNames(event.getMessage());
-        Color accent = event.getMessage().getComponentTree().findAll(Container.class).stream()
-                .map(Container::getAccentColor).filter(Objects::nonNull).findFirst().orElse(MusicEmbeds.PRIMARY);
-        SummaryRenderer.Page current = SummaryRenderer.Page.SUMMARY;
-        try {
-            current = SummaryRenderer.Page.valueOf(parts[3]);
-        } catch (IllegalArgumentException ignored) {
+        InteractionHook hook = event.getHook();
+        GuildMessageChannel channel = event.getGuildChannel();
+        if (!channel.canTalk() || !guild.getSelfMember().hasPermission(channel, Permission.MESSAGE_ATTACH_FILES)) {
+            event.editComponents(progress(STARTING)).useComponentsV2(true)
+                    .queue(done -> generate(hookTarget(hook), guild, member, period),
+                            e -> LOGGER.debug("failed to start a period change", e));
+            return;
         }
-        long owner = member.getIdLong();
-        SummaryRenderer.Page shown = current;
-        Function<String, Container> progressView = files.isEmpty()
-                ? status -> progress(status, owner, period, accent)
-                : status -> view(owner, period, shown, files, accent, true, period.label() + " 요약 · " + status);
-        event.editComponents(progressView.apply("시작하는 중…")).useComponentsV2(true)
-                .queue(done -> generate(event.getHook(), guild, member, period, progressView),
-                        e -> LOGGER.debug("failed to start a period change", e));
+        event.deferEdit().queue(ack -> channel.sendMessageComponents(progress(STARTING)).useComponentsV2(true).queue(
+                posted -> {
+                    hook.deleteOriginal().queue(null, e -> LOGGER.debug("failed to remove the previous summary", e));
+                    generate(messageTarget(posted), guild, member, period);
+                },
+                e -> {
+                    LOGGER.debug("failed to post a new summary, editing the old one instead", e);
+                    hook.editOriginalComponents(progress(STARTING)).useComponentsV2(true)
+                            .queue(done -> generate(hookTarget(hook), guild, member, period),
+                                    f -> LOGGER.debug("failed to start a period change", f));
+                }), e -> LOGGER.debug("failed to acknowledge a period change", e));
     }
 
-    private static List<String> attachmentNames(Message message) {
-        List<String> names = new ArrayList<>();
-        for (Message.Attachment attachment : message.getAttachments()) names.add(attachment.getFileName());
-        return names;
+    static String kinds(List<String> files) {
+        StringBuilder kinds = new StringBuilder();
+        for (SummaryRenderer.Page page : SummaryRenderer.Page.values()) {
+            String file = fileFor(files, page);
+            kinds.append(file == null ? '-' : file.equals(page.file()) ? 'w' : 'p');
+        }
+        return kinds.toString();
+    }
+
+    static List<String> files(String kinds) {
+        List<String> files = new ArrayList<>();
+        SummaryRenderer.Page[] pages = SummaryRenderer.Page.values();
+        for (int i = 0; i < pages.length && i < kinds.length(); i++) {
+            char kind = kinds.charAt(i);
+            if (kind == 'w') files.add(pages[i].file());
+            else if (kind == 'p') files.add(pages[i].stillFile());
+        }
+        return files;
     }
 }

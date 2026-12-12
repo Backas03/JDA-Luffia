@@ -134,7 +134,7 @@ final class SummaryCanvas {
         return mask;
     }
 
-    private static void boxBlur(float[] data, int width, int height, int radius, boolean horizontal) {
+    static void boxBlur(float[] data, int width, int height, int radius, boolean horizontal) {
         int lines = horizontal ? height : width;
         int length = horizontal ? width : height;
         float[] line = new float[length];

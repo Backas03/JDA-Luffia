@@ -94,11 +94,8 @@ public final class ListeningSummaries {
                 member.getEffectiveName(), hero, topArts, rankerList));
         List<SummaryEncoder.Encoded> pages = new ArrayList<>();
         try {
-            SummaryRenderer.Page[] all = SummaryRenderer.Page.values();
-            for (int i = 0; i < all.length; i++) {
-                progress.accept("열심히 그리는 중… (" + (i + 1) + "/" + all.length + ")");
-                pages.add(encoder.encode(renderer, all[i]));
-            }
+            progress.accept("열심히 그리는 중…");
+            for (SummaryRenderer.Page page : SummaryRenderer.Page.values()) pages.add(encoder.encode(renderer, page));
             long total = pages.stream().mapToLong(p -> p.data().length).sum();
             while (total > TOTAL_BYTES) {
                 int largest = -1;

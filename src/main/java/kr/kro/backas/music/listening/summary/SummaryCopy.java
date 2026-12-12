@@ -18,13 +18,14 @@ public record SummaryCopy(String persona, String text, boolean ai) {
     private static final Logger LOGGER = LoggerFactory.getLogger(SummaryCopy.class);
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final String SCHEMA_NAME = "listening_recap";
-    static final int MAX_PERSONA = 18;
+    static final int MAX_PERSONA = 24;
     static final int MAX_TEXT = 150;
+    private static final int MAX_TOKENS = 700;
     private static final String SYSTEM_PROMPT = String.join("\n",
             "You write a short, warm Korean recap of one person's music listening for a stats card.",
             "Use only the facts inside <session>. Never invent numbers, songs, artists or habits that are not there.",
             "- persona: a playful Korean nickname for the listener, at most 14 characters, for example 밤에 깨어나는 J-pop 러버.",
-            "- summary: two or three short Korean sentences in 해요체, at most 130 characters in total."
+            "- summary: two short Korean sentences in 해요체, at most 90 characters in total."
                     + " Mention the busiest listening hour and the main genre or the most played song. Copy song titles exactly.",
             "No emoji, no hashtags, no quotes around the whole text, no line breaks.",
             "Output JSON only: {\"persona\": \"...\", \"summary\": \"...\"}",
@@ -33,7 +34,7 @@ public record SummaryCopy(String persona, String text, boolean ai) {
     public static SummaryCopy generate(@Nullable TranslationClient client, ListeningReport report) {
         if (client == null || !client.isEnabled() || !client.isLlm() || report.isEmpty()) return fallback(report);
         try {
-            JsonNode result = client.requestJson(SYSTEM_PROMPT, facts(report), SCHEMA_NAME, schema(), 220);
+            JsonNode result = client.requestJson(SYSTEM_PROMPT, facts(report), SCHEMA_NAME, schema(), MAX_TOKENS);
             SummaryCopy copy = parse(result);
             if (copy != null) return copy;
             LOGGER.info("ai listening recap was unusable, using the fallback: {}", result);
@@ -49,7 +50,8 @@ public record SummaryCopy(String persona, String text, boolean ai) {
         String text = clean(result.path("summary").asText(""));
         if (persona.isEmpty() || text.isEmpty()) return null;
         if (DiscordSafe.hasLinkOrMention(persona + " " + text)) return null;
-        if (persona.length() > MAX_PERSONA) return null;
+        if (persona.length() > MAX_PERSONA) persona = trimWords(persona);
+        if (persona.isEmpty()) return null;
         if (text.length() > MAX_TEXT) text = trimSentences(text);
         return text.isEmpty() ? null : new SummaryCopy(persona, text, true);
     }
@@ -73,7 +75,7 @@ public record SummaryCopy(String persona, String text, boolean ai) {
         if (!report.top().isEmpty()) {
             facts.append("많이 들은 곡:\n");
             for (ListeningReport.Track track : report.top()) {
-                facts.append("- ").append(TrackHints.field(track.title())).append(" / ").append(TrackHints.field(track.author()))
+                facts.append("- ").append(TrackHints.field(ListeningReport.shortTitle(track.title()))).append(" / ").append(TrackHints.field(track.author()))
                         .append(" (").append(track.count()).append("회)\n");
             }
         }
@@ -90,7 +92,7 @@ public record SummaryCopy(String persona, String text, boolean ai) {
                 .append(Formats.duration(report.totalMs())).append(", ").append(report.plays()).append("곡을 들었어요.");
         if (!report.top().isEmpty()) {
             ListeningReport.Track top = report.top().get(0);
-            text.append(" 가장 많이 들은 곡은 ").append(top.title()).append(", ").append(top.count()).append("번이에요.");
+            text.append(" 가장 많이 들은 곡은 ").append(ListeningReport.shortTitle(top.title())).append(", ").append(top.count()).append("번이에요.");
         }
         return new SummaryCopy(persona, text.toString(), false);
     }
@@ -102,6 +104,12 @@ public record SummaryCopy(String persona, String text, boolean ai) {
             cleaned = cleaned.substring(1, cleaned.length() - 1).strip();
         }
         return cleaned;
+    }
+
+    static String trimWords(String text) {
+        String cut = text.substring(0, MAX_PERSONA);
+        int space = cut.lastIndexOf(' ');
+        return (space > 0 ? cut.substring(0, space) : cut).strip();
     }
 
     private static String trimSentences(String text) {

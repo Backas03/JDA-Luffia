@@ -8,6 +8,7 @@ import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 
 public enum Period {
+    TODAY("today", "오늘"),
     WEEK("7d", "최근 7일"),
     DAYS_30("30d", "최근 30일"),
     THIS_MONTH("month", "이번 달"),
@@ -63,6 +64,9 @@ public enum Period {
         LocalDate endExclusive = today.plusDays(1);
         String title;
         switch (this) {
+            case TODAY -> {
+                return new Range(millis(today), millis(endExclusive), label, today.format(FULL));
+            }
             case WEEK -> {
                 start = today.minusDays(6);
                 title = label;

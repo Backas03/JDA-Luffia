@@ -43,8 +43,14 @@ class SummaryCopyTest {
     void rejectsLinksMentionsAndLongPersonas() {
         assertNull(SummaryCopy.parse(answer("러버", "https://example.com 에서 들었어요.")));
         assertNull(SummaryCopy.parse(answer("러버", "@everyone 들었어요.")));
-        assertNull(SummaryCopy.parse(answer("아주 아주 아주 아주 긴 별명입니다요", "들었어요.")));
         assertNull(SummaryCopy.parse(answer("", "들었어요.")));
+    }
+
+    @Test
+    void longPersonaIsCutAtAWord() {
+        SummaryCopy copy = SummaryCopy.parse(answer("새벽마다 재즈와 J-pop 을 번갈아 즐기는 감성 리스너", "들었어요."));
+        assertEquals("새벽마다 재즈와 J-pop 을 번갈아", copy.persona());
+        assertEquals("재즈와 J-pop을 즐기는 감성 리스너", SummaryCopy.parse(answer("재즈와 J-pop을 즐기는 감성 리스너", "들었어요.")).persona());
     }
 
     @Test
