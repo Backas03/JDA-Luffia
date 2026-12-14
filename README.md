@@ -171,10 +171,10 @@ PARAMETER num_ctx 8192
 ### ASR 서버
 ``asr.endpoints`` 에 서버(``url``, ``label``)를 적으면 가사 싱크 자동 보정, AI 가사 변환(타임스탬프 없는 가사에 시각 붙이기), 가사가 없을 때의 AI 전사가 켜집니다. 예전 키 ``whisper`` 와 ``LUFFIA_WHISPER_*`` 도 당분간 읽습니다. 서버는 OpenAI 호환 ``/v1/audio/transcriptions`` 로 단어별 타임스탬프(``words``)를 돌려줘야 합니다. 곡 언어를 모를 때는 ``language=auto`` 를 보냅니다. whisper.cpp 서버는 ``url`` 에 ``/inference`` 까지 적습니다 (예: ``http://gpu-pc-2:8178/inference``). 런처로 띄운 whisper.cpp 는 ``--inference-path /v1/audio/transcriptions`` 로 뜨므로 주소만 적습니다 (예: ``http://gpu-pc-2:8178``).
 
+``asr.aligner.url`` 에 VocaLRC 정렬 서버 주소(예: ``http://<host>:8788``)를 적으면 싱크 보정과 AI 가사 변환의 시각을 정렬 서버로 맞추고(가사 줄을 함께 보내 줄 시작 시각을 받음), 실패하면 ``asr.endpoints`` 의 ASR 서버 결과를 씁니다. AI 서버 런처는 ``~/.config/ai-server.env`` 에 ``export ALIGN_ENABLED=1`` 을 적으면 ``~/vocalrc-align`` 의 정렬 서버를 ``8788`` 포트에 함께 띄웁니다.
+
 ### Qwen3-ASR 서버
 ``tools/qwen_asr_server.py`` 는 Qwen3-ASR + Qwen3-ForcedAligner 로 같은 ``/v1/audio/transcriptions`` 응답을 만드는 서버라 ``asr.endpoints`` 에 그대로 적으면 됩니다.
-
-``asr.aligner.url`` 에 VocaLRC 정렬 서버 주소를 적으면 싱크 보정에 정렬 서버를 먼저 쓰고(가사 줄을 함께 보내 줄 시작 시각을 받음), 실패하면 위 ASR 서버로 넘어갑니다. AI 서버 런처는 ``~/.config/ai-server.env`` 에 ``export ALIGN_ENABLED=1`` 을 적으면 ``~/vocalrc-align`` 의 정렬 서버를 ``8788`` 포트에 함께 띄웁니다.
 ```
 pip install torch --index-url https://download.pytorch.org/whl/cu128
 pip install -r tools/qwen_asr_requirements.txt
