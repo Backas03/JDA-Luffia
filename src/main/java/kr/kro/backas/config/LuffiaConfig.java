@@ -104,7 +104,7 @@ public record LuffiaConfig(Bot bot,
     public record Prefetch(int count, int countFast, int lookupThreads) {
     }
 
-    public record Asr(List<AsrEndpoint> endpoints, int retryFailedSeconds, AutoSync autoSync, Convert convert, Transcribe transcribe) {
+    public record Asr(List<AsrEndpoint> endpoints, int retryFailedSeconds, AutoSync autoSync, Convert convert, Transcribe transcribe, Aligner aligner) {
         public String endpointSpec() {
             List<String> parts = new ArrayList<>();
             if (endpoints != null) {
@@ -118,6 +118,9 @@ public record LuffiaConfig(Bot bot,
     }
 
     public record AsrEndpoint(String url, String label) {
+    }
+
+    public record Aligner(String url, int timeoutSeconds) {
     }
 
     public record AutoSync(boolean enabled, int captureSeconds, long trustLyricsWithinFineMs, long trustLyricsWithinCoarseMs, int noneRetryHours) {

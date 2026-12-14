@@ -90,7 +90,7 @@ public class LyricsSession {
     private final long leadMs;
     private volatile long offsetMs;
     private volatile long autoOffsetMs;
-    private volatile boolean autoPending;
+    private final AutoSyncNote autoSync = new AutoSyncNote();
     private volatile String originalToken;
     private volatile boolean translating;
     private volatile TranslationJobs.Job job;
@@ -190,13 +190,32 @@ public class LyricsSession {
         this.convertingPartial = partial;
     }
 
-    public void setAutoPending(boolean pending) {
-        this.autoPending = pending;
+    public void autoSyncStarted(boolean precise) {
+        autoSync.start(precise);
+    }
+
+    public void autoSyncFellBack() {
+        autoSync.fellBack();
+    }
+
+    public void autoSyncFinished(boolean precise) {
+        autoSync.finish(precise);
     }
 
     @Nullable
     private String autoNote() {
-        if (autoPending) return AUTO_PENDING_NOTE;
+        String sync = autoSync.note(System.currentTimeMillis());
+        return sync != null ? sync : baseNote();
+    }
+
+    @Nullable
+    private String stopNote() {
+        String sync = autoSync.note(System.currentTimeMillis());
+        return sync == null || AutoSyncNote.POWERED_BY_NOTE.equals(sync) ? baseNote() : sync;
+    }
+
+    @Nullable
+    private String baseNote() {
         if (convertingPartial) return LyricsConversions.LABEL_RUNNING;
         if (lyrics.aiGenerated()) return AI_GENERATED_NOTE;
         return lyrics.aiTimed() ? LyricsConversions.LABEL_DONE : null;
@@ -230,7 +249,7 @@ public class LyricsSession {
     public void stop(String reason) {
         if (!halt()) return;
         try {
-            surface.edit(view(shownIndex, translationFor(shownIndex), shownPronunciation, reason, false, null, shownTest),
+            surface.edit(view(shownIndex, translationFor(shownIndex), shownPronunciation, reason, false, null, shownTest, stopNote()),
                             System.currentTimeMillis() + EditRateLimiter.EDIT_DEADLINE_MS)
                     .whenComplete((result, error) -> {
                         if (error != null) LOGGER.debug("failed to finalize lyrics message", error);
@@ -400,11 +419,11 @@ public class LyricsSession {
     }
 
     private Container view(int index, @Nullable String translation, @Nullable String pronunciation, @Nullable String footer,
-                           boolean pending, @Nullable GapButton gap, @Nullable TestView test) {
+                           boolean pending, @Nullable GapButton gap, @Nullable TestView test, @Nullable String note) {
         String original = originalToken;
         ActionRow actions = original == null ? null : ActionRow.of(LyricsConversions.originalButton(original));
         Body parts = parts(client, track, lyrics, index, translation, pronunciation, footer, translator, pending,
-                surface.showsSong(), autoNote(), test);
+                surface.showsSong(), note, test);
         TrackCard card = surface.card();
         if (card != null && !parts.filler().isEmpty()) {
             Button jump = null;
@@ -506,10 +525,11 @@ public class LyricsSession {
             shownClock = clock;
             lastEditAt = now;
             if (!clockOnly) lastContentEditAt = now;
-            surface.edit(view(index, translation, pronunciation, null, pending, gap, test), now + EditRateLimiter.EDIT_DEADLINE_MS)
+            surface.edit(view(index, translation, pronunciation, null, pending, gap, test, note), now + EditRateLimiter.EDIT_DEADLINE_MS)
                     .whenComplete((result, error) -> {
                         editInFlightSince.compareAndSet(now, 0);
                         if (error == null) {
+                            autoSync.shown(note, now);
                             EditLatency.record(channelId, System.currentTimeMillis() - now);
                             return;
                         }

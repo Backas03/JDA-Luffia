@@ -32,6 +32,17 @@ class LyricsOffsetsTest {
     }
 
     @Test
+    void remembersOffsetsFromThePrecisePath() {
+        LyricsOffsets store = new LyricsOffsets(new DiskCache(tempDir));
+        store.put("precise-track", -1_240, LyricsOffsets.SOURCE_PRECISE);
+        LyricsOffsets.Entry entry = store.get("precise-track");
+        assertNotNull(entry);
+        assertEquals(-1_240, entry.offsetMs());
+        assertEquals(LyricsOffsets.SOURCE_PRECISE, entry.source());
+        assertEquals(8, entry.version());
+    }
+
+    @Test
     void ignoresEntriesWrittenByOlderAlignersOrStaleNoMatchResults() {
         DiskCache cache = new DiskCache(tempDir);
         LyricsOffsets store = new LyricsOffsets(cache);

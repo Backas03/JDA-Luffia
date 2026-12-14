@@ -173,6 +173,8 @@ PARAMETER num_ctx 8192
 
 ### Qwen3-ASR 서버
 ``tools/qwen_asr_server.py`` 는 Qwen3-ASR + Qwen3-ForcedAligner 로 같은 ``/v1/audio/transcriptions`` 응답을 만드는 서버라 ``asr.endpoints`` 에 그대로 적으면 됩니다.
+
+``asr.aligner.url`` 에 VocaLRC 정렬 서버 주소를 적으면 싱크 보정에 정렬 서버를 먼저 쓰고(가사 줄을 함께 보내 줄 시작 시각을 받음), 실패하면 위 ASR 서버로 넘어갑니다. AI 서버 런처는 ``~/.config/ai-server.env`` 에 ``export ALIGN_ENABLED=1`` 을 적으면 ``~/vocalrc-align`` 의 정렬 서버를 ``8788`` 포트에 함께 띄웁니다.
 ```
 pip install torch --index-url https://download.pytorch.org/whl/cu128
 pip install -r tools/qwen_asr_requirements.txt

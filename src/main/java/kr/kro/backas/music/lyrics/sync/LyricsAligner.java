@@ -174,7 +174,7 @@ public final class LyricsAligner {
         return Math.max(MIN_WORD_MS, total);
     }
 
-    private static long median(List<Long> sorted) {
+    static long median(List<Long> sorted) {
         int size = sorted.size();
         return size % 2 == 1 ? sorted.get(size / 2) : (sorted.get(size / 2 - 1) + sorted.get(size / 2)) / 2;
     }

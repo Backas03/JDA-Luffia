@@ -108,6 +108,9 @@ asr:
   transcribe:
     enabled: true
     min-letters: 30
+  aligner:
+    url: ""
+    timeout-seconds: 60
 
 cache:
   dir: cache

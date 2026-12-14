@@ -17,6 +17,7 @@ import kr.kro.backas.music.lyrics.LyricsSources;
 import kr.kro.backas.music.lyrics.SpotifyLyricsClient;
 import kr.kro.backas.music.lyrics.TranslationClient;
 import kr.kro.backas.music.lyrics.sync.AsrClient;
+import kr.kro.backas.music.lyrics.sync.LineAlignClient;
 import kr.kro.backas.music.motion.MotionBanners;
 import kr.kro.backas.music.source.MusicSourceRegistry;
 import kr.kro.backas.util.BotShutdown;
@@ -73,6 +74,7 @@ public class MusicPlayerController extends ListenerAdapter {
     private final LyricsSources lyricsSources;
     private final TranslationClient translationClient;
     private final AsrClient asrClient;
+    private final LineAlignClient lineAlignClient;
     private final AiTrackTagger aiTrackTagger;
     private final AiGuard aiGuard = new AiGuard();
     private final ListeningStore listeningStore;
@@ -95,10 +97,11 @@ public class MusicPlayerController extends ListenerAdapter {
         this.translationClient = new TranslationClient(translatorUrl);
         this.asrClient = new AsrClient(asrUrl);
         this.tts = TtsService.fromConfig(Config.get().tts(), asrClient);
-        if (asrClient.isConfigured()) {
-            LOGGER.info("가사 자동 보정용 asr 서버 {}개 등록", asrClient.endpoints().size());
-        } else {
-            LOGGER.info("config.yaml 의 asr.endpoints 가 비어 있어 가사 자동 보정을 비활성화합니다.");
+        this.lineAlignClient = LineAlignClient.fromConfig(Config.get().asr().aligner());
+        if (asrClient.isConfigured()) LOGGER.info("가사 자동 보정용 asr 서버 {}개 등록", asrClient.endpoints().size());
+        if (lineAlignClient.isConfigured()) LOGGER.info("가사 정밀 보정용 정렬 서버 등록: {}", lineAlignClient.url());
+        if (!asrClient.isConfigured() && !lineAlignClient.isConfigured()) {
+            LOGGER.info("config.yaml 의 asr.endpoints 와 asr.aligner.url 이 비어 있어 가사 자동 보정을 비활성화합니다.");
         }
         this.scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
             Thread thread = new Thread(r, "music-scheduler");
@@ -215,6 +218,10 @@ public class MusicPlayerController extends ListenerAdapter {
 
     public AsrClient getAsrClient() {
         return asrClient;
+    }
+
+    public LineAlignClient getLineAlignClient() {
+        return lineAlignClient;
     }
 
     public TranslationClient getTranslationClient() {

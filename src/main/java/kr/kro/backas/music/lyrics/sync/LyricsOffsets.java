@@ -7,8 +7,9 @@ import org.jetbrains.annotations.Nullable;
 public final class LyricsOffsets {
 
     public static final String SOURCE_AUTO = "auto";
+    public static final String SOURCE_PRECISE = "precise";
     public static final String SOURCE_NONE = "none";
-    public static final int VERSION = 7;
+    public static final int VERSION = 8;
     static final long NONE_RETRY_MS = Config.get().asr().autoSync().noneRetryHours() * 60L * 60L * 1000L;
 
     public record Entry(long offsetMs, String source, long at, int version) {
