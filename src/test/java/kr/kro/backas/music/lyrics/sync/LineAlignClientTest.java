@@ -1,0 +1,155 @@
+package kr.kro.backas.music.lyrics.sync;
+
+import com.sun.net.httpserver.HttpServer;
+import org.junit.jupiter.api.Test;
+
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicReference;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class LineAlignClientTest {
+
+    @Test
+    void readsOnsetsInMillisecondsAndKeepsUnplacedLinesAsNull() throws Exception {
+        String body = "{\"text\":\"\",\"lines\":["
+                + "{\"index\":0,\"text\":\"a\",\"onset\":12.34,\"end\":15.0,\"confidence\":0.81},"
+                + "{\"index\":1,\"text\":\"\",\"onset\":null,\"end\":null,\"confidence\":0.0},"
+                + "{\"index\":2,\"text\":\"c\",\"onset\":20,\"end\":21.5}],"
+                + "\"onsets\":[12.34,null,20]}";
+        List<LineAlignClient.LineResult> results = LineAlignClient.parse(body, 3);
+        assertEquals(3, results.size());
+        assertEquals(12_340L, results.get(0).onsetMs());
+        assertEquals(0.81, results.get(0).confidence(), 1e-9);
+        assertNull(results.get(1).onsetMs());
+        assertEquals(20_000L, results.get(2).onsetMs());
+        assertEquals(0.0, results.get(2).confidence(), 1e-9);
+    }
+
+    @Test
+    void aLineCountMismatchOrBadJsonIsAnIoError() {
+        String two = "{\"lines\":[{\"onset\":1.0},{\"onset\":2.0}]}";
+        assertThrows(IOException.class, () -> LineAlignClient.parse(two, 3));
+        assertThrows(IOException.class, () -> LineAlignClient.parse("{not json", 1));
+        assertThrows(IOException.class, () -> LineAlignClient.parse("[]", 0));
+        assertThrows(IOException.class, () -> LineAlignClient.parse("{\"text\":\"\"}", 1));
+        String four = "{\"lines\":[{\"onset\":1.0},{\"onset\":2.0},{\"onset\":3.0},{\"onset\":4.0}]}";
+        assertThrows(IOException.class, () -> LineAlignClient.parse(four, 3));
+        assertThrows(IOException.class, () -> LineAlignClient.parse("<html><body>Bad Gateway</body></html>", 2));
+    }
+
+    @Test
+    void malformedUrlsLeaveTheClientUnconfigured() {
+        assertFalse(new LineAlignClient("localhost:8190", 60).isConfigured());
+        assertFalse(new LineAlignClient("http://gpu 8190", 60).isConfigured());
+        assertFalse(new LineAlignClient("ftp://gpu:8190", 60).isConfigured());
+        assertFalse(new LineAlignClient("gpu", 60).isConfigured());
+        assertTrue(new LineAlignClient("HTTPS://gpu.example", 60).isConfigured());
+    }
+
+    @Test
+    void collapsesEveryLineBreakPythonWouldSplitOn() throws Exception {
+        String breaks = "a" + (char) 0x2028 + "b" + (char) 0x0085 + "c" + (char) 0x000B + (char) 0x000C + "d"
+                + (char) 0x001C + (char) 0x001D + (char) 0x001E + "e" + (char) 0x2029 + "f\r\ng";
+        String text = new String(LineAlignClient.multipart("xyz", new byte[]{1}, List.of(breaks, "next")), StandardCharsets.UTF_8);
+        assertTrue(text.contains("\r\n\r\na b c d e f g\nnext\r\n"));
+    }
+
+    @Test
+    void emptyUrlDisablesTheClientAndABareHostGetsTheTranscriptionPath() {
+        LineAlignClient off = new LineAlignClient("", 60);
+        assertFalse(off.isConfigured());
+        assertFalse(off.isAvailable());
+        assertThrows(IOException.class, () -> off.align(new byte[0], List.of("a")));
+        assertEquals("http://gpu:8190/v1/audio/transcriptions", new LineAlignClient("http://gpu:8190/", 60).url());
+        assertEquals("http://gpu:8190/custom", new LineAlignClient("http://gpu:8190/custom", 60).url());
+    }
+
+    @Test
+    void sendsTheLinesAsUtf8TextJoinedByNewlines() throws Exception {
+        String text = new String(LineAlignClient.multipart("xyz", new byte[]{1}, List.of("夜に駆ける", "", "沈むように\n溶けてゆくように")),
+                StandardCharsets.UTF_8);
+        assertTrue(text.contains("name=\"response_format\"\r\n\r\njson\r\n"));
+        assertTrue(text.contains("name=\"lyrics\"\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n夜に駆ける\n\n沈むように 溶けてゆくように\r\n"));
+        assertTrue(text.endsWith("--xyz--\r\n"));
+    }
+
+    @Test
+    void postsToTheServerAndReportsItsErrorMessage() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        AtomicReference<String> received = new AtomicReference<>();
+        server.createContext("/v1/audio/transcriptions", exchange -> {
+            String request = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            received.set(request);
+            boolean fail = request.contains("broken");
+            boolean crash = request.contains("crash");
+            byte[] body = (fail ? "{\"error\":{\"message\":\"audio too short\",\"type\":\"invalid_request_error\"}}"
+                    : crash ? "{\"error\":{\"message\":\"out of memory\",\"type\":\"server_error\"}}"
+                    : "{\"lines\":[{\"onset\":1.5,\"confidence\":0.9},{\"onset\":null}]}").getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(fail ? 400 : crash ? 500 : 200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        server.start();
+        try {
+            LineAlignClient client = new LineAlignClient("http://127.0.0.1:" + server.getAddress().getPort(), 10);
+            List<LineAlignClient.LineResult> results = client.align(new byte[]{1, 2}, List.of("first", "second"));
+            assertEquals(1_500L, results.get(0).onsetMs());
+            assertNull(results.get(1).onsetMs());
+            assertTrue(received.get().contains("first\nsecond"));
+            assertTrue(client.isAvailable());
+            assertTrue(client.succeededAt() > 0);
+            IOException error = assertThrows(IOException.class, () -> client.align(new byte[]{1}, List.of("broken")));
+            assertFalse(error instanceof AlignerUnreachableException);
+            assertTrue(error.getMessage().contains("400"));
+            assertTrue(error.getMessage().contains("audio too short"));
+            assertTrue(client.isAvailable());
+            assertThrows(IOException.class, () -> client.align(new byte[]{1}, List.of("one", "two", "three")));
+            assertTrue(client.isAvailable());
+            IOException down = assertThrows(AlignerUnreachableException.class, () -> client.align(new byte[]{1}, List.of("crash")));
+            assertTrue(down.getMessage().contains("500"));
+            assertFalse(client.isAvailable());
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void aBodyThatStallsAfterTheHeadersTimesOutAndBacksOff() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/v1/audio/transcriptions", exchange -> {
+            exchange.getRequestBody().readAllBytes();
+            exchange.sendResponseHeaders(200, 0);
+            exchange.getResponseBody().write("{\"lines\":".getBytes(StandardCharsets.UTF_8));
+            exchange.getResponseBody().flush();
+            try {
+                Thread.sleep(5_000);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            exchange.close();
+        });
+        ExecutorService handlers = Executors.newCachedThreadPool();
+        server.setExecutor(handlers);
+        server.start();
+        try {
+            LineAlignClient client = new LineAlignClient("http://127.0.0.1:" + server.getAddress().getPort(), 1);
+            long started = System.currentTimeMillis();
+            assertThrows(AlignerUnreachableException.class, () -> client.align(new byte[]{1}, List.of("slow")));
+            assertTrue(System.currentTimeMillis() - started < 4_000);
+            assertFalse(client.isAvailable());
+        } finally {
+            server.stop(0);
+            handlers.shutdownNow();
+        }
+    }
+}

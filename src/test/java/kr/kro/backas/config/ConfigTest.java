@@ -1,6 +1,7 @@
 package kr.kro.backas.config;
 
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import kr.kro.backas.music.lyrics.sync.LineAlignClient;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -41,6 +42,14 @@ class ConfigTest {
         assertTrue(config.llm().endpoints().isEmpty());
         assertEquals("", config.llm().endpointSpec());
         assertEquals(List.of("discord.token"), Config.missingRequired(config));
+    }
+
+    @Test
+    void lineAlignerIsDisabledByDefault() {
+        LuffiaConfig config = Config.load(null);
+        assertEquals("", config.asr().aligner().url());
+        assertEquals(60, config.asr().aligner().timeoutSeconds());
+        assertFalse(LineAlignClient.fromConfig(config.asr().aligner()).isConfigured());
     }
 
     @Test

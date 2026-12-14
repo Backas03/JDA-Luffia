@@ -105,7 +105,7 @@ public final class LyricsJumps {
         return next - INTERLUDE_LEAD_MS;
     }
 
-    private static boolean sung(LyricLine line) {
+    public static boolean sung(LyricLine line) {
         return line.text() != null && !line.text().isBlank() && !LyricsSession.REST.equals(line.text().strip());
     }
 }
