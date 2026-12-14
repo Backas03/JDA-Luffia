@@ -236,6 +236,9 @@ public final class LyricsPresenter {
             if (lyrics.hasSynced()) {
                 replaceSession(client, track);
                 startSession(client, track, lyrics, LyricsSurface.ofCard(card), offsetMs);
+                if (lyrics.aiTimed() && Config.get().asr().convert().auto() && LyricsConverter.retryDue(track.getIdentifier())) {
+                    retryConversion(client, track, card, lyrics);
+                }
                 return;
             }
             card.setLyricsSource(sourceLabel(lyrics));
@@ -243,6 +246,16 @@ public final class LyricsPresenter {
                     Main.getLuffia().getMusicPlayerController().getLyricsConversions());
             showFull(client, track, lyrics, null, true, view, translator);
             if (Config.get().asr().convert().auto()) view.requestConversion();
+        });
+    }
+
+    private static void retryConversion(MusicPlayerClient client, AudioTrack track, TrackCard card, Lyrics lyrics) {
+        LyricsConverter.convert(client, track, lyrics.withoutSync()).whenComplete((result, error) -> {
+            if (error != null || result == null || result.isEmpty() || !client.isCurrentTrack(track) || card.isClosed()) return;
+            if (result.get().synced().equals(lyrics.synced())) return;
+            LyricsSession current = client.getLyricsSession();
+            if (current == null || !current.isForTrack(track) || !card.isPresentedBy(current)) return;
+            presentSynced(client, track, card, result.get());
         });
     }
 
@@ -371,7 +384,7 @@ public final class LyricsPresenter {
             card.claim(this);
             boolean convertible = lyrics.hasPlain() && !lyrics.hasSynced() && !lyrics.aiTimed() && LyricsConverter.isAvailable();
             this.convertToken = convertible ? conversions.register(this) : null;
-            this.stored = convertible && AiLyricsStore.defaultStore().get(track.getIdentifier()) != null;
+            this.stored = convertible && AiLyricsStore.defaultStore().getAny(track.getIdentifier()) != null;
         }
 
         @Override

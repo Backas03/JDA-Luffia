@@ -41,6 +41,9 @@ public final class LyricsConverter {
     static final int MAX_DETECT_PASSES = 3;
     private static final Map<String, CompletableFuture<Optional<Lyrics>>> IN_FLIGHT = new ConcurrentHashMap<>();
 
+    record FinalPass(Optional<LyricsTimestamper.Result> result, String source, String note) {
+    }
+
     private LyricsConverter() {
     }
 
@@ -55,6 +58,49 @@ public final class LyricsConverter {
         return luffia == null ? null : luffia.getMusicPlayerController().getAsrClient();
     }
 
+    @Nullable
+    private static LineAlignClient aligner() {
+        Luffia luffia = Main.getLuffia();
+        return luffia == null ? null : luffia.getMusicPlayerController().getLineAlignClient();
+    }
+
+    static long alignerSucceededAt() {
+        LineAlignClient aligner = aligner();
+        return aligner == null ? 0 : aligner.succeededAt();
+    }
+
+    public static boolean retryDue(String identifier) {
+        return AiLyricsStore.defaultStore().retryDue(identifier);
+    }
+
+    static FinalPass finalPass(Optional<LyricsTimestamper.Result> asrResult, @Nullable LineAlignClient aligner, List<String> lines,
+                               byte[] wav, @Nullable VocalActivity vocals, long audioMs) {
+        if (aligner == null || !aligner.isConfigured()) return new FinalPass(asrResult, AiLyricsStore.SOURCE_ASR, "source asr");
+        if (!aligner.isAvailable()) {
+            return new FinalPass(asrResult, AiLyricsStore.SOURCE_ALIGNER_DOWN, "source asr-aligner-down, aligner unavailable");
+        }
+        long started = System.currentTimeMillis();
+        try {
+            List<LineAlignClient.LineResult> results = aligner.align(wav, lines);
+            long alignMs = System.currentTimeMillis() - started;
+            AlignedTimestamps.Verdict verdict = AlignedTimestamps.judge(results, lines.size(), audioMs);
+            String confidence = String.format("median confidence %.2f, aligner %dms", verdict.medianConfidence(), alignMs);
+            if (!verdict.accepted()) {
+                return new FinalPass(asrResult, AiLyricsStore.SOURCE_ASR, "source asr, aligner rejected: " + verdict.reason() + ", " + confidence);
+            }
+            LyricsTimestamper.Result aligned = LyricsTimestamper.withRests(AlignedTimestamps.build(lines, results, audioMs), vocals);
+            return new FinalPass(Optional.of(aligned), AiLyricsStore.SOURCE_ALIGNER, "source aligner, " + confidence);
+        } catch (IOException e) {
+            boolean down = e instanceof AlignerUnreachableException || Thread.currentThread().isInterrupted();
+            String source = down ? AiLyricsStore.SOURCE_ALIGNER_DOWN : AiLyricsStore.SOURCE_ASR;
+            return new FinalPass(asrResult, source, "source " + source + ", aligner failed: " + e);
+        } catch (RuntimeException e) {
+            LOGGER.warn("line aligner broke while timestamping lyrics", e);
+            String source = Thread.currentThread().isInterrupted() ? AiLyricsStore.SOURCE_ALIGNER_DOWN : AiLyricsStore.SOURCE_ASR;
+            return new FinalPass(asrResult, source, "source " + source + ", aligner failed: " + e);
+        }
+    }
+
     public static CompletableFuture<Optional<Lyrics>> convert(MusicPlayerClient client, AudioTrack track, Lyrics lyrics) {
         return convert(client, track, lyrics, null);
     }
@@ -67,10 +113,18 @@ public final class LyricsConverter {
     public static CompletableFuture<Optional<Lyrics>> convert(MusicPlayerClient client, AudioTrack track, Lyrics lyrics,
                                                               @Nullable Consumer<Lyrics> onProgress, boolean fresh) {
         String identifier = track.getIdentifier();
-        List<LyricLine> stored = fresh ? null : AiLyricsStore.defaultStore().get(identifier);
+        AiLyricsStore store = AiLyricsStore.defaultStore();
+        List<LyricLine> stored = fresh ? null : store.get(identifier);
         if (stored != null) return CompletableFuture.completedFuture(Optional.of(lyrics.withAiTimestamps(stored)));
         AsrClient asr = asr();
-        if (asr == null || !asr.isAvailable() || !lyrics.hasPlain()) return CompletableFuture.completedFuture(Optional.empty());
+        if (asr == null || !asr.isAvailable() || !lyrics.hasPlain()) {
+            List<LyricLine> kept = fresh ? null : store.getAny(identifier);
+            return CompletableFuture.completedFuture(kept == null ? Optional.empty() : Optional.of(lyrics.withAiTimestamps(kept)));
+        }
+        if (!fresh && store.retryDue(identifier)) {
+            store.touch(identifier);
+            LOGGER.info("retrying the lyrics conversion of {} now that the line aligner answers again", track.getInfo().title);
+        }
         CompletableFuture<Optional<Lyrics>> job = IN_FLIGHT.computeIfAbsent(identifier, key -> start(key, client, asr, track, lyrics, onProgress));
         job.whenComplete((result, error) -> IN_FLIGHT.remove(identifier, job));
         return job;
@@ -161,6 +215,8 @@ public final class LyricsConverter {
             int passes = 0;
             long asrMs = 0;
             Optional<LyricsTimestamper.Result> last = Optional.empty();
+            String source = AiLyricsStore.SOURCE_ASR;
+            String sourceNote = "source asr";
             while (true) {
                 boolean finished = progressive.done().isDone();
                 long have = capture.capturedMs();
@@ -224,9 +280,16 @@ public final class LyricsConverter {
                     }
                 }
                 Optional<LyricsTimestamper.Result> result = LyricsTimestamper.timestamp(lines, words, finished ? audioMs : trackMs, !finished);
+                VocalActivity vocals = finished ? VocalActivity.of(wav) : null;
                 if (result.isPresent()) {
-                    last = finished ? Optional.of(LyricsTimestamper.withRests(result.get(), VocalActivity.of(wav))) : result;
+                    last = finished ? Optional.of(LyricsTimestamper.withRests(result.get(), vocals)) : result;
                     if (onProgress != null && !finished) onProgress.accept(lyrics.withAiTimestamps(result.get().lines()));
+                }
+                if (finished) {
+                    FinalPass decided = finalPass(last, aligner(), lines, wav, vocals, audioMs);
+                    last = decided.result();
+                    source = decided.source();
+                    sourceNote = decided.note();
                 }
                 lastPassMs = have;
                 if (finished) break;
@@ -234,11 +297,11 @@ public final class LyricsConverter {
             long elapsed = System.currentTimeMillis() - started;
             String timing = passes + " pass(es), asr " + asrMs + "ms, " + elapsed + "ms total";
             if (last.isEmpty()) {
-                LOGGER.info("could not timestamp lyrics for {} ({} lines; {})", title, lines.size(), timing);
+                LOGGER.info("could not timestamp lyrics for {} ({} lines; {}; {})", title, lines.size(), timing, sourceNote);
                 return Optional.<Lyrics>empty();
             }
-            AiLyricsStore.defaultStore().put(identifier, last.get());
-            LOGGER.info("timestamped lyrics for {}: {} of {} lines matched ({})", title, last.get().matched(), last.get().total(), timing);
+            AiLyricsStore.defaultStore().put(identifier, last.get(), source);
+            LOGGER.info("timestamped lyrics for {}: {} of {} lines matched ({}; {})", title, last.get().matched(), last.get().total(), timing, sourceNote);
             return Optional.of(lyrics.withAiTimestamps(last.get().lines()));
         }, TranslationJobs.EXECUTOR);
         job.whenComplete((result, error) -> {
