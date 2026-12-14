@@ -31,12 +31,20 @@ export TTS_ARGS="${TTS_ARGS-}"
 export TTS_CLONE_ENABLED="${TTS_CLONE_ENABLED:-0}"
 export TTS_CLONE_MODEL="${TTS_CLONE_MODEL:-${TTS_DIR}/models/qwen-talker-0.6b-base-Q8_0.gguf}"
 export TTS_CLONE_PORT="${TTS_CLONE_PORT:-8180}"
+export ALIGN_ENABLED="${ALIGN_ENABLED:-0}"
+export ALIGN_DIR="${ALIGN_DIR:-${HOME}/vocalrc-align}"
+export ALIGN_MODEL="${ALIGN_MODEL:-models/stage10000}"
+export ALIGN_HOST="${ALIGN_HOST:-0.0.0.0}"
+export ALIGN_PORT="${ALIGN_PORT:-8788}"
+export ALIGN_DEVICE="${ALIGN_DEVICE:-cuda}"
+export ALIGN_ARGS="${ALIGN_ARGS---align-only --batch-size 1}"
 SESSION="${AI_SERVER_TMUX_SESSION:-ai-server}"
 SCRIPT="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
 OLLAMA_ENV=(OLLAMA_HOST OLLAMA_CONTEXT_LENGTH OLLAMA_KEEP_ALIVE OLLAMA_NUM_PARALLEL OLLAMA_MAX_LOADED_MODELS
   OLLAMA_FLASH_ATTENTION OLLAMA_KV_CACHE_TYPE LLAMA_ARG_CACHE_RAM)
 WHISPER_ENV=(WHISPER_CPP_DIR WHISPER_BIN WHISPER_MODEL WHISPER_HOST WHISPER_PORT WHISPER_INFERENCE_PATH WHISPER_ARGS)
 TTS_ENV=(TTS_DIR TTS_BIN TTS_MODEL TTS_CODEC TTS_HOST TTS_PORT TTS_DEVICE TTS_LANG TTS_ARGS TTS_CLONE_MODEL TTS_CLONE_PORT)
+ALIGN_ENV=(ALIGN_DIR ALIGN_MODEL ALIGN_HOST ALIGN_PORT ALIGN_DEVICE ALIGN_ARGS)
 PRELOAD_ENV=(OLLAMA_HOST OLLAMA_PRELOAD_MODEL)
 
 serve() {
@@ -115,6 +123,21 @@ serve_tts() {
     --host "${TTS_HOST}" --port "${port}" --lang "${TTS_LANG}" ${TTS_ARGS}
 }
 
+serve_align() {
+  if [ ! -x "${ALIGN_DIR}/venv/bin/python" ] || [ ! -d "${ALIGN_DIR}/${ALIGN_MODEL}" ]; then
+    echo "${ALIGN_DIR}/venv/bin/python or ${ALIGN_DIR}/${ALIGN_MODEL} not found. copy the VocaLRC sidecar there first."
+    return 1
+  fi
+  if ss -lnt 2>/dev/null | awk '{print $4}' | grep -q ":${ALIGN_PORT}\$"; then
+    echo "port ${ALIGN_PORT} is already in use. the vocalrc sidecar may already be running."
+    return 1
+  fi
+  preload_llm
+  cd "${ALIGN_DIR}" || return 1
+  PYTHONPATH=. venv/bin/python -X utf8 -u scripts/sidecar.py --model "${ALIGN_MODEL}" --device "${ALIGN_DEVICE}" \
+    --host "${ALIGN_HOST}" --port "${ALIGN_PORT}" ${ALIGN_ARGS}
+}
+
 left_pane_command() {
   local btop_bin=""
   if [ "${OLLAMA_TMUX_BTOP:-1}" != "0" ]; then
@@ -163,6 +186,11 @@ start_session() {
     env_args "${TTS_ENV[@]}" "${PRELOAD_ENV[@]}"
     tmux split-window -d -v -t "=${SESSION}:.1" -c "${HOME}" "${ENV_ARGS[@]}" "bash '${SCRIPT}' serve-tts-clone"
   fi
+  if [ "${ALIGN_ENABLED}" != "0" ]; then
+    env_args "${ALIGN_ENV[@]}" "${PRELOAD_ENV[@]}"
+    tmux split-window -d -v -t "=${SESSION}:.1" -c "${HOME}" "${ENV_ARGS[@]}" "bash '${SCRIPT}' serve-align" 2>/dev/null \
+      || tmux new-window -d -t "=${SESSION}:" -n align -c "${HOME}" "${ENV_ARGS[@]}" "bash '${SCRIPT}' serve-align"
+  fi
   echo "${SESSION} started."
 }
 
@@ -196,6 +224,7 @@ PORTS=("$(port_of "${OLLAMA_HOST}" 11434)")
 [ "${WHISPER_ENABLED}" != "0" ] && PORTS+=("$(port_of "${WHISPER_PORT}" 8178)")
 [ "${TTS_ENABLED}" != "0" ] && PORTS+=("$(port_of "${TTS_PORT}" 8179)")
 [ "${TTS_CLONE_ENABLED}" != "0" ] && PORTS+=("$(port_of "${TTS_CLONE_PORT}" 8180)")
+[ "${ALIGN_ENABLED}" != "0" ] && PORTS+=("$(port_of "${ALIGN_PORT}" 8788)")
 
 ports_free() {
   local port
@@ -263,6 +292,11 @@ case "${1:-start}" in
   serve-tts-clone)
     serve_tts "${TTS_CLONE_MODEL}" "${TTS_CLONE_PORT}"
     echo "tts-server (clone) exited. press enter to close this pane."
+    read -r
+    ;;
+  serve-align)
+    serve_align
+    echo "vocalrc sidecar exited. press enter to close this pane."
     read -r
     ;;
   *)
