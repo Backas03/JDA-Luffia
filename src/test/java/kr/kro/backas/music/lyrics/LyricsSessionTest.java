@@ -10,6 +10,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class LyricsSessionTest {
@@ -23,6 +24,35 @@ class LyricsSessionTest {
         assertEquals("-# " + LyricsSession.SLOT_BLANK + "\n-# 1:38 — 4:22", withoutNote.block());
         assertEquals(withNote.block().split("\n").length, withoutNote.block().split("\n").length);
         assertEquals("lyrics\n-# filler\n-# 1:38 — 4:22\n-# AI 보정 중", withNote.whole());
+    }
+
+    @Test
+    void pingNoteGoesUnderTheAiNoteOrAloneUnderTheClock() {
+        assertEquals("AI 정밀 보정 중\n서버 핑 보정 중", LyricsSession.withPingNote(AutoSyncNote.PRECISE_PENDING_NOTE, true));
+        assertEquals("서버 핑 보정 중", LyricsSession.withPingNote(null, true));
+        assertEquals(AutoSyncNote.POWERED_BY_NOTE, LyricsSession.withPingNote(AutoSyncNote.POWERED_BY_NOTE, false));
+        assertNull(LyricsSession.withPingNote(null, false));
+
+        LyricsSession.Body both = new LyricsSession.Body("lyrics", "-# filler", "0:13 — 4:22",
+                LyricsSession.withPingNote(AutoSyncNote.POWERED_BY_NOTE, true), "");
+        LyricsSession.Body alone = new LyricsSession.Body("lyrics", "-# filler", "0:14 — 4:22",
+                LyricsSession.withPingNote(null, true), "");
+
+        assertEquals("-# 0:13 — 4:22\n-# powered by VocaLRC™\n-# 서버 핑 보정 중", both.block());
+        assertEquals("lyrics\n-# filler\n-# 0:13 — 4:22\n-# powered by VocaLRC™\n-# 서버 핑 보정 중", both.whole());
+        assertEquals("-# 0:14 — 4:22\n-# 서버 핑 보정 중", alone.block());
+    }
+
+    @Test
+    void lowerLeadWaitsUntilItNoLongerPullsTheShownLineBack() {
+        List<LyricLine> lines = List.of(new LyricLine(0, "first"), new LyricLine(10_000, "second"), new LyricLine(20_000, "third"));
+
+        assertEquals(900, LyricsSession.adoptLead(lines, 9_500, 1.0, 0, 600, 900));
+        assertEquals(600, LyricsSession.adoptLead(lines, 9_500, 1.0, 0, 600, 400));
+        assertEquals(400, LyricsSession.adoptLead(lines, 9_700, 1.0, 0, 600, 400));
+        assertEquals(400, LyricsSession.adoptLead(lines, 5_000, 1.0, 0, 600, 400));
+        assertEquals(600, LyricsSession.adoptLead(lines, 9_000, 1.0, 500, 600, 400));
+        assertEquals(2_700, LyricsSession.adoptLead(lines, 4_800, 2.0, 0, 2_700, 2_500));
     }
 
     @Test
