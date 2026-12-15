@@ -51,6 +51,7 @@ public class LyricsSession {
     public static final long DEFAULT_OFFSET_MS = 0;
     public static final String AUTO_PENDING_NOTE = "AI 보정 중";
     public static final String PING_PENDING_NOTE = "서버 핑 보정 중";
+    static final String NOTE_SEPARATOR = " | ";
     public static final String AI_GENERATED_NOTE = "AI 생성 가사 · 정확하지 않을 수 있어요";
     public static final String TRANSLATING_NOTE = "번역 중...";
     public static final String PRONOUNCING_NOTE = "해석 중";
@@ -212,7 +213,7 @@ public class LyricsSession {
     @Nullable
     static String withPingNote(@Nullable String note, boolean settling) {
         if (!settling) return note;
-        return note == null || note.isBlank() ? PING_PENDING_NOTE : note + "\n" + PING_PENDING_NOTE;
+        return note == null || note.isBlank() ? PING_PENDING_NOTE : note + NOTE_SEPARATOR + PING_PENDING_NOTE;
     }
 
     @Nullable
@@ -626,16 +627,12 @@ public class LyricsSession {
     record Body(String lyrics, String filler, String clock, @Nullable String note, String status) {
         String whole() {
             return lyrics + (filler.isEmpty() ? "" : "\n" + filler) + (clock.isEmpty() ? "" : "\n-# " + clock)
-                    + (note == null ? "" : "\n" + small(note)) + status;
+                    + (note == null ? "" : "\n-# " + note) + status;
         }
 
         String block() {
-            if (note != null) return "-# " + clock + "\n" + small(note) + status;
+            if (note != null) return "-# " + clock + "\n-# " + note + status;
             return "-# " + SLOT_BLANK + (clock.isEmpty() ? "" : "\n-# " + clock) + status;
-        }
-
-        private static String small(String text) {
-            return "-# " + text.replace("\n", "\n-# ");
         }
     }
 
