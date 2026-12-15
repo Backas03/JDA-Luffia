@@ -27,8 +27,8 @@ class LyricsSessionTest {
     }
 
     @Test
-    void pingNoteGoesUnderTheAiNoteOrAloneUnderTheClock() {
-        assertEquals("AI 정밀 보정 중\n서버 핑 보정 중", LyricsSession.withPingNote(AutoSyncNote.PRECISE_PENDING_NOTE, true));
+    void pingNoteSharesTheAiNoteLineSoTheCardStaysTwoLines() {
+        assertEquals("AI 정밀 보정 중 | 서버 핑 보정 중", LyricsSession.withPingNote(AutoSyncNote.PRECISE_PENDING_NOTE, true));
         assertEquals("서버 핑 보정 중", LyricsSession.withPingNote(null, true));
         assertEquals(AutoSyncNote.POWERED_BY_NOTE, LyricsSession.withPingNote(AutoSyncNote.POWERED_BY_NOTE, false));
         assertNull(LyricsSession.withPingNote(null, false));
@@ -38,9 +38,14 @@ class LyricsSessionTest {
         LyricsSession.Body alone = new LyricsSession.Body("lyrics", "-# filler", "0:14 — 4:22",
                 LyricsSession.withPingNote(null, true), "");
 
-        assertEquals("-# 0:13 — 4:22\n-# powered by VocaLRC™\n-# 서버 핑 보정 중", both.block());
-        assertEquals("lyrics\n-# filler\n-# 0:13 — 4:22\n-# powered by VocaLRC™\n-# 서버 핑 보정 중", both.whole());
+        LyricsSession.Body none = new LyricsSession.Body("lyrics", "-# filler", "0:21 — 4:22", null, "");
+
+        assertEquals("-# 0:13 — 4:22\n-# powered by VocaLRC™ | 서버 핑 보정 중", both.block());
+        assertEquals("lyrics\n-# filler\n-# 0:13 — 4:22\n-# powered by VocaLRC™ | 서버 핑 보정 중", both.whole());
         assertEquals("-# 0:14 — 4:22\n-# 서버 핑 보정 중", alone.block());
+        assertEquals(2, both.block().split("\n").length);
+        assertEquals(2, alone.block().split("\n").length);
+        assertEquals(2, none.block().split("\n").length);
     }
 
     @Test
