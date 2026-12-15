@@ -50,6 +50,7 @@ public class LyricsSession {
     private static final long POST_EDIT_GAP_MS = Config.get().lyrics().display().postEditGapMs();
     public static final long DEFAULT_OFFSET_MS = 0;
     public static final String AUTO_PENDING_NOTE = "AI 보정 중";
+    public static final String PING_PENDING_NOTE = "서버 핑 보정 중";
     public static final String AI_GENERATED_NOTE = "AI 생성 가사 · 정확하지 않을 수 있어요";
     public static final String TRANSLATING_NOTE = "번역 중...";
     public static final String PRONOUNCING_NOTE = "해석 중";
@@ -87,7 +88,7 @@ public class LyricsSession {
     private volatile LyricsComparison comparison;
     private volatile String comparisonNote = TEST_PENDING_NOTE;
     private volatile long compareAfter;
-    private final long leadMs;
+    private long leadMs;
     private volatile long offsetMs;
     private volatile long autoOffsetMs;
     private final AutoSyncNote autoSync = new AutoSyncNote();
@@ -206,6 +207,12 @@ public class LyricsSession {
     private String autoNote() {
         String sync = autoSync.note(System.currentTimeMillis());
         return sync != null ? sync : baseNote();
+    }
+
+    @Nullable
+    static String withPingNote(@Nullable String note, boolean settling) {
+        if (!settling) return note;
+        return note == null || note.isBlank() ? PING_PENDING_NOTE : note + "\n" + PING_PENDING_NOTE;
     }
 
     @Nullable
@@ -480,14 +487,19 @@ public class LyricsSession {
             }
             if (client.isPaused()) return;
             long channelId = surface.channelId();
-            long position = (long) (client.getRealPositionMs() + (leadMs + offsetMs + autoOffsetMs) * client.getCurrentPlaySpeed());
+            double played = client.getRealPositionMs();
+            double speed = client.getCurrentPlaySpeed();
+            long shift = offsetMs + autoOffsetMs;
+            leadMs = adoptLead(lyrics.synced(), played, speed, shift, leadMs, EditLatency.leadMs(channelId));
+            long position = (long) (played + (leadMs + shift) * speed);
             int index = indexAt(position);
             String translation = translationFor(index);
             String pronunciation = pronunciationFor(index);
             boolean pending = isPendingTranslation(index, translation);
             TestView test = testViewFor(index);
             GapButton gap = gapButton();
-            String note = autoNote();
+            String syncNote = autoNote();
+            String note = withPingNote(syncNote, EditLatency.isSettling(channelId));
             boolean sameLine = index == shownIndex;
             boolean sameTranslation = translation == null ? shownTranslation == null : translation.equals(shownTranslation);
             boolean samePronunciation = Objects.equals(pronunciation, shownPronunciation);
@@ -529,7 +541,7 @@ public class LyricsSession {
                     .whenComplete((result, error) -> {
                         editInFlightSince.compareAndSet(now, 0);
                         if (error == null) {
-                            autoSync.shown(note, now);
+                            autoSync.shown(syncNote, now);
                             EditLatency.record(channelId, System.currentTimeMillis() - now);
                             return;
                         }
@@ -579,8 +591,18 @@ public class LyricsSession {
         return java.util.Arrays.copyOf(upcoming, count);
     }
 
+    static long adoptLead(List<LyricLine> lines, double playedMs, double speed, long shiftMs, long current, long target) {
+        if (target >= current) return target;
+        int shown = indexAt(lines, (long) (playedMs + (current + shiftMs) * speed));
+        int pulled = indexAt(lines, (long) (playedMs + (target + shiftMs) * speed));
+        return pulled == shown ? target : current;
+    }
+
     private int indexAt(long positionMs) {
-        List<LyricLine> lines = lyrics.synced();
+        return indexAt(lyrics.synced(), positionMs);
+    }
+
+    private static int indexAt(List<LyricLine> lines, long positionMs) {
         int index = -1;
         for (int i = 0; i < lines.size(); i++) {
             if (lines.get(i).timeMs() <= positionMs) index = i;
@@ -604,12 +626,16 @@ public class LyricsSession {
     record Body(String lyrics, String filler, String clock, @Nullable String note, String status) {
         String whole() {
             return lyrics + (filler.isEmpty() ? "" : "\n" + filler) + (clock.isEmpty() ? "" : "\n-# " + clock)
-                    + (note == null ? "" : "\n-# " + note) + status;
+                    + (note == null ? "" : "\n" + small(note)) + status;
         }
 
         String block() {
-            if (note != null) return "-# " + clock + "\n-# " + note + status;
+            if (note != null) return "-# " + clock + "\n" + small(note) + status;
             return "-# " + SLOT_BLANK + (clock.isEmpty() ? "" : "\n-# " + clock) + status;
+        }
+
+        private static String small(String text) {
+            return "-# " + text.replace("\n", "\n-# ");
         }
     }
 
