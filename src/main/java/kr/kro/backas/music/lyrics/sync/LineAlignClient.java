@@ -30,6 +30,9 @@ public class LineAlignClient {
     public record LineResult(@Nullable Long onsetMs, double confidence) {
     }
 
+    public record Answer(List<LineResult> lines, @Nullable String targets, @Nullable String language, @Nullable Double phoneErrorRate) {
+    }
+
     private static final Logger LOGGER = LoggerFactory.getLogger(LineAlignClient.class);
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(3);
@@ -87,6 +90,10 @@ public class LineAlignClient {
     }
 
     public List<LineResult> align(byte[] wav, List<String> lines) throws IOException {
+        return alignDetailed(wav, lines).lines();
+    }
+
+    public Answer alignDetailed(byte[] wav, List<String> lines) throws IOException {
         if (url == null) throw new IOException("no line aligner configured");
         String boundary = "luffia-" + UUID.randomUUID();
         HttpRequest request = HttpRequest.newBuilder(URI.create(url))
@@ -119,10 +126,10 @@ public class LineAlignClient {
             failedAt = System.currentTimeMillis();
             throw new AlignerUnreachableException(message);
         }
-        List<LineResult> results = parse(response.body(), lines.size());
+        Answer answer = parse(response.body(), lines.size());
         failedAt = 0;
         succeededAt = System.currentTimeMillis();
-        return results;
+        return answer;
     }
 
     static byte[] multipart(String boundary, byte[] wav, List<String> lines) throws IOException {
@@ -142,7 +149,7 @@ public class LineAlignClient {
         return out.toByteArray();
     }
 
-    static List<LineResult> parse(String body, int expected) throws IOException {
+    static Answer parse(String body, int expected) throws IOException {
         JsonNode root = MAPPER.readTree(body);
         if (root == null || !root.isObject()) throw new IOException("line aligner returned no json object");
         JsonNode lines = root.path("lines");
@@ -156,7 +163,11 @@ public class LineAlignClient {
             Long onsetMs = onset.isNumber() ? Math.round(onset.asDouble() * 1000) : null;
             results.add(new LineResult(onsetMs, line.path("confidence").asDouble(0)));
         }
-        return results;
+        JsonNode targets = root.path("targets");
+        JsonNode language = root.path("language");
+        JsonNode rate = root.path("phone_error_rate");
+        String head = targets.isMissingNode() || targets.isNull() ? null : targets.isTextual() ? targets.asText() : targets.toString();
+        return new Answer(results, head, language.isTextual() ? language.asText() : null, rate.isNumber() ? rate.asDouble() : null);
     }
 
     static String errorMessage(String body) {

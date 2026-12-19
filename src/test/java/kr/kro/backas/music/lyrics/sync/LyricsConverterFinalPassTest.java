@@ -50,13 +50,17 @@ class LyricsConverterFinalPassTest {
     }
 
     private static String answer(double confidence) {
+        return answer(confidence, "");
+    }
+
+    private static String answer(double confidence, String heads) {
         StringBuilder lines = new StringBuilder();
         double[] onsets = {1.0, 2.2, 3.4, 4.6, 5.8};
         for (double onset : onsets) {
             if (!lines.isEmpty()) lines.append(',');
             lines.append("{\"onset\":").append(onset).append(",\"confidence\":").append(confidence).append('}');
         }
-        return "{\"text\":\"\",\"lines\":[" + lines + "]}";
+        return "{\"text\":\"\",\"lines\":[" + lines + "]" + heads + "}";
     }
 
     private static List<Long> sungTimes(LyricsTimestamper.Result result) {
@@ -84,6 +88,79 @@ class LyricsConverterFinalPassTest {
         assertEquals(AiLyricsStore.SOURCE_ASR, decided.source());
         assertSame(ASR, decided.result());
         assertTrue(decided.note().contains("rejected"));
+    }
+
+    @Test
+    void aPhoneAnswerWithALowPhoneErrorRateReplacesTheAsrResultDespiteLowConfidence() throws Exception {
+        String body = answer(0.05, ",\"targets\":\"phone\",\"language\":\"ko\",\"phone_error_rate\":0.6");
+        LyricsConverter.FinalPass decided = LyricsConverter.finalPass(ASR, serve(200, body), LINES, WAV, VocalActivity.of(WAV), AUDIO_MS);
+        assertEquals(AiLyricsStore.SOURCE_ALIGNER, decided.source());
+        assertEquals(List.of(1_000L, 2_200L, 3_400L, 4_600L, 5_800L), sungTimes(decided.result().orElseThrow()));
+        assertTrue(decided.note().startsWith("source aligner, "
+                + String.format("phone error rate %.2f, median confidence %.2f", 0.6, 0.05) + ", aligner "));
+        assertTrue(decided.note().endsWith("ms, targets phone, language ko"));
+    }
+
+    @Test
+    void aPhoneAnswerWithAHighPhoneErrorRateKeepsTheAsrResultDespiteHighConfidence() throws Exception {
+        String body = answer(0.9, ",\"targets\":\"phone\",\"language\":\"en\",\"phone_error_rate\":0.72");
+        LyricsConverter.FinalPass decided = LyricsConverter.finalPass(ASR, serve(200, body), LINES, WAV, VocalActivity.of(WAV), AUDIO_MS);
+        assertEquals(AiLyricsStore.SOURCE_ASR, decided.source());
+        assertSame(ASR, decided.result());
+        assertTrue(decided.note().startsWith("source asr, aligner rejected: phone error rate " + String.format("%.2f", 0.72) + " is too high, "
+                + String.format("phone error rate %.2f, median confidence %.2f", 0.72, 0.9) + ", aligner "));
+        assertTrue(decided.note().endsWith("ms, targets phone, language en"));
+    }
+
+    @Test
+    void aPhoneAnswerWithoutAPhoneErrorRateKeepsTheAsrResultAndSaysSoOnce() throws Exception {
+        String body = answer(0.9, ",\"targets\":\"phone\",\"language\":\"ko\",\"phone_error_rate\":null");
+        LyricsConverter.FinalPass decided = LyricsConverter.finalPass(ASR, serve(200, body), LINES, WAV, VocalActivity.of(WAV), AUDIO_MS);
+        assertEquals(AiLyricsStore.SOURCE_ASR, decided.source());
+        assertSame(ASR, decided.result());
+        String note = decided.note();
+        assertTrue(note.startsWith("source asr, aligner rejected: a non-kana answer came without a phone error rate, "
+                + String.format("median confidence %.2f", 0.9) + ", aligner "));
+        assertEquals(note.indexOf("phone error rate"), note.lastIndexOf("phone error rate"));
+        assertTrue(note.endsWith("ms, targets phone, language ko"));
+    }
+
+    @Test
+    void aBareNanPhoneErrorRateKeepsTheAsrResultWithoutMarkingTheAlignerDown() throws Exception {
+        LineAlignClient aligner = serve(200, answer(0.9, ",\"targets\":\"phone\",\"language\":\"ko\",\"phone_error_rate\":NaN"));
+        LyricsConverter.FinalPass decided = LyricsConverter.finalPass(ASR, aligner, LINES, WAV, VocalActivity.of(WAV), AUDIO_MS);
+        assertEquals(AiLyricsStore.SOURCE_ASR, decided.source());
+        assertSame(ASR, decided.result());
+        assertTrue(decided.note().startsWith("source asr, aligner failed: "));
+        assertTrue(aligner.isAvailable());
+        assertEquals(AiLyricsStore.SOURCE_ASR, LyricsConverter.finalPass(ASR, aligner, LINES, WAV, VocalActivity.of(WAV), AUDIO_MS).source());
+        assertEquals(2, hits.get());
+    }
+
+    @Test
+    void theHeadAndLanguageAreLoggedWithoutControlCharactersAndCutShort() throws Exception {
+        String head = "pho\\nne\\u0007\\r" + "x".repeat(30);
+        String body = answer(0.05, ",\"targets\":\"" + head + "\",\"language\":\"k\\to\\u0085\",\"phone_error_rate\":0.3");
+        LyricsConverter.FinalPass decided = LyricsConverter.finalPass(ASR, serve(200, body), LINES, WAV, VocalActivity.of(WAV), AUDIO_MS);
+        assertEquals(AiLyricsStore.SOURCE_ALIGNER, decided.source());
+        assertTrue(decided.note().endsWith("ms, targets phone" + "x".repeat(15) + ", language ko"));
+        assertTrue(decided.note().codePoints().noneMatch(Character::isISOControl));
+        assertEquals("가나다라마바사아자차카타파하가나다라마바", LyricsConverter.loggable("가나다라마바사아자차카타파하가나다라마바사아"));
+        assertEquals("🎵".repeat(20), LyricsConverter.loggable("🎵".repeat(25)));
+        assertEquals("short", LyricsConverter.loggable("short"));
+    }
+
+    @Test
+    void aKanaAnswerIsStillJudgedByItsMedianConfidence() throws Exception {
+        String body = answer(0.5, ",\"targets\":\"kana\",\"language\":\"ja\",\"phone_error_rate\":0.9");
+        LyricsConverter.FinalPass decided = LyricsConverter.finalPass(ASR, serve(200, body), LINES, WAV, VocalActivity.of(WAV), AUDIO_MS);
+        assertEquals(AiLyricsStore.SOURCE_ALIGNER, decided.source());
+        assertTrue(decided.note().startsWith("source aligner, "
+                + String.format("median confidence %.2f, phone error rate %.2f", 0.5, 0.9) + ", aligner "));
+        assertTrue(decided.note().endsWith("ms, targets kana, language ja"));
+        LyricsConverter.FinalPass old = LyricsConverter.finalPass(ASR, serve(200, answer(0.5)), LINES, WAV, VocalActivity.of(WAV), AUDIO_MS);
+        assertTrue(old.note().startsWith("source aligner, " + String.format("median confidence %.2f", 0.5) + ", aligner "));
+        assertTrue(old.note().endsWith("ms"));
     }
 
     @Test
@@ -117,7 +194,7 @@ class LyricsConverterFinalPassTest {
     void anAlignerThatBreaksKeepsAsrWithoutMarkingItDown() {
         LineAlignClient aligner = new LineAlignClient("http://127.0.0.1:1", 10) {
             @Override
-            public List<LineResult> align(byte[] wav, List<String> lines) {
+            public Answer alignDetailed(byte[] wav, List<String> lines) {
                 throw new IllegalStateException("unexpected");
             }
         };

@@ -10,30 +10,50 @@ public final class AlignedTimestamps {
 
     static final double MIN_PLACED_SHARE = 0.9;
     static final double MIN_MEDIAN_CONFIDENCE = 0.17;
+    static final double MAX_PHONE_ERROR_RATE = 0.65;
+    static final String KANA_TARGETS = "kana";
 
-    public record Verdict(boolean accepted, int placed, double medianConfidence, @Nullable String reason) {
+    public record Verdict(boolean accepted, int placed, double medianConfidence, @Nullable Double phoneErrorRate,
+                          boolean byPhoneErrorRate, @Nullable String reason) {
+
+        public String scores() {
+            String median = String.format("median confidence %.2f", medianConfidence);
+            if (phoneErrorRate == null) return median;
+            String rate = String.format("phone error rate %.2f", phoneErrorRate);
+            return byPhoneErrorRate ? rate + ", " + median : median + ", " + rate;
+        }
     }
 
     private AlignedTimestamps() {
     }
 
-    public static Verdict judge(List<LineAlignClient.LineResult> results, int lineCount, long audioMs) {
+    public static Verdict judge(LineAlignClient.Answer answer, int lineCount, long audioMs) {
+        List<LineAlignClient.LineResult> results = answer.lines();
         List<Double> confidences = new ArrayList<>();
         for (LineAlignClient.LineResult result : results) {
             if (placed(result, audioMs)) confidences.add(result.confidence());
         }
         int placed = confidences.size();
         double median = median(confidences);
+        Double rate = answer.phoneErrorRate();
+        boolean byRate = answer.targets() != null && !KANA_TARGETS.equals(answer.targets());
         int total = results.size();
-        if (total != lineCount) return new Verdict(false, placed, median, total + " results for " + lineCount + " lines");
-        if (total < LyricsTimestamper.MIN_MATCHED) return new Verdict(false, placed, median, "only " + total + " lines");
+        if (total != lineCount) return new Verdict(false, placed, median, rate, byRate, total + " results for " + lineCount + " lines");
+        if (total < LyricsTimestamper.MIN_MATCHED) return new Verdict(false, placed, median, rate, byRate, "only " + total + " lines");
         if (placed < total * MIN_PLACED_SHARE) {
-            return new Verdict(false, placed, median, "only " + placed + " of " + total + " lines placed");
+            return new Verdict(false, placed, median, rate, byRate, "only " + placed + " of " + total + " lines placed");
         }
-        if (median < MIN_MEDIAN_CONFIDENCE) {
-            return new Verdict(false, placed, median, "median confidence " + String.format("%.2f", median) + " is too low");
+        if (byRate && rate == null) {
+            return new Verdict(false, placed, median, null, true, "a non-kana answer came without a phone error rate");
         }
-        return new Verdict(true, placed, median, null);
+        if (byRate && !(rate >= 0 && rate <= MAX_PHONE_ERROR_RATE)) {
+            String problem = rate > MAX_PHONE_ERROR_RATE ? " is too high" : " is invalid";
+            return new Verdict(false, placed, median, rate, true, "phone error rate " + String.format("%.2f", rate) + problem);
+        }
+        if (!byRate && median < MIN_MEDIAN_CONFIDENCE) {
+            return new Verdict(false, placed, median, rate, false, "median confidence " + String.format("%.2f", median) + " is too low");
+        }
+        return new Verdict(true, placed, median, rate, byRate, null);
     }
 
     public static LyricsTimestamper.Result build(List<String> lines, List<LineAlignClient.LineResult> results, long audioMs) {

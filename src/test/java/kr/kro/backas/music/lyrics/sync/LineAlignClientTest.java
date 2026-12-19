@@ -26,13 +26,64 @@ class LineAlignClientTest {
                 + "{\"index\":1,\"text\":\"\",\"onset\":null,\"end\":null,\"confidence\":0.0},"
                 + "{\"index\":2,\"text\":\"c\",\"onset\":20,\"end\":21.5}],"
                 + "\"onsets\":[12.34,null,20]}";
-        List<LineAlignClient.LineResult> results = LineAlignClient.parse(body, 3);
+        List<LineAlignClient.LineResult> results = LineAlignClient.parse(body, 3).lines();
         assertEquals(3, results.size());
         assertEquals(12_340L, results.get(0).onsetMs());
         assertEquals(0.81, results.get(0).confidence(), 1e-9);
         assertNull(results.get(1).onsetMs());
         assertEquals(20_000L, results.get(2).onsetMs());
         assertEquals(0.0, results.get(2).confidence(), 1e-9);
+    }
+
+    @Test
+    void readsWhichHeadAlignedTheLyricsWithItsLanguageAndPhoneErrorRate() throws Exception {
+        String body = "{\"text\":\"\",\"lines\":["
+                + "{\"index\":0,\"text\":\"a\",\"onset\":1.5,\"end\":2.0,\"confidence\":0.12},"
+                + "{\"index\":1,\"text\":\"b\",\"onset\":3.0,\"end\":4.0,\"confidence\":0.08}],"
+                + "\"onsets\":[1.5,3.0],\"targets\":\"phone\",\"language\":\"ko\",\"phone_error_rate\":0.42}";
+        LineAlignClient.Answer answer = LineAlignClient.parse(body, 2);
+        assertEquals("phone", answer.targets());
+        assertEquals("ko", answer.language());
+        assertEquals(0.42, answer.phoneErrorRate(), 1e-9);
+        assertEquals(1_500L, answer.lines().get(0).onsetMs());
+        assertEquals(0.08, answer.lines().get(1).confidence(), 1e-9);
+        LineAlignClient.Answer kana = LineAlignClient.parse(
+                "{\"lines\":[{\"onset\":1.0,\"confidence\":0.5}],\"targets\":\"kana\",\"language\":\"ja\",\"phone_error_rate\":null}", 1);
+        assertEquals("kana", kana.targets());
+        assertEquals("ja", kana.language());
+        assertNull(kana.phoneErrorRate());
+    }
+
+    @Test
+    void anOldServerAnswerHasNoHeadLanguageOrPhoneErrorRate() throws Exception {
+        LineAlignClient.Answer answer = LineAlignClient.parse("{\"text\":\"\",\"lines\":[{\"onset\":1.0,\"confidence\":0.5}],\"onsets\":[1.0]}", 1);
+        assertNull(answer.targets());
+        assertNull(answer.language());
+        assertNull(answer.phoneErrorRate());
+        assertEquals(1_000L, answer.lines().get(0).onsetMs());
+    }
+
+    @Test
+    void nullHeadFieldsReadAsMissingButAMistypedTargetIsKeptAsItsJson() throws Exception {
+        LineAlignClient.Answer nulls = LineAlignClient.parse(
+                "{\"lines\":[{\"onset\":1.0}],\"targets\":null,\"language\":null,\"phone_error_rate\":null}", 1);
+        assertNull(nulls.targets());
+        assertNull(nulls.language());
+        assertNull(nulls.phoneErrorRate());
+        LineAlignClient.Answer mistyped = LineAlignClient.parse(
+                "{\"lines\":[{\"onset\":1.0}],\"targets\":1,\"language\":[\"ko\"],\"phone_error_rate\":\"0.4\"}", 1);
+        assertEquals("1", mistyped.targets());
+        assertNull(mistyped.language());
+        assertNull(mistyped.phoneErrorRate());
+        assertEquals("[\"phone\"]", LineAlignClient.parse("{\"lines\":[{\"onset\":1.0}],\"targets\":[\"phone\"]}", 1).targets());
+        assertEquals("{}", LineAlignClient.parse("{\"lines\":[{\"onset\":1.0}],\"targets\":{}}", 1).targets());
+        assertEquals("", LineAlignClient.parse("{\"lines\":[{\"onset\":1.0}],\"targets\":\"\"}", 1).targets());
+    }
+
+    @Test
+    void aBarePhoneErrorRateNanTokenIsAnIoError() {
+        String body = "{\"lines\":[{\"onset\":1.0,\"confidence\":0.5}],\"targets\":\"phone\",\"language\":\"ko\",\"phone_error_rate\":NaN}";
+        assertThrows(IOException.class, () -> LineAlignClient.parse(body, 1));
     }
 
     @Test
