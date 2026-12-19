@@ -31,7 +31,7 @@ import java.util.regex.Pattern;
 public final class LyricsTranscriber {
 
     public static final String NOTE = "AI로 생성된 가사입니다. 정확하지 않을 수 있습니다.";
-    public record Stored(@Nullable List<AiLyricsStore.Line> lines, long at, int version) {
+    public record Stored(@Nullable List<AiLyricsStore.Line> lines, long at, int version, long coveredMs, @Nullable String language) {
     }
 
     private record Sung(long onsetMs, long endMs) {
@@ -39,6 +39,7 @@ public final class LyricsTranscriber {
 
     static final int VERSION = 5;
     private static final String UNCACHED_PREFIX = "uncached:";
+    static final long TAIL_MS = 30_000;
     static final long REST_GAP_MS = 3_000;
     static final long REST_DELAY_MS = 500;
     static final long SNAP_MS = 30;
@@ -62,6 +63,7 @@ public final class LyricsTranscriber {
             "thank you for watching", "thanks for watching", "subscribe", "subtitles by", "transcribed by");
     private static final Logger LOGGER = LoggerFactory.getLogger(LyricsTranscriber.class);
     private static final Map<String, CompletableFuture<Optional<Lyrics>>> IN_FLIGHT = new ConcurrentHashMap<>();
+    private static final Map<String, CompletableFuture<Long>> EXTENDING = new ConcurrentHashMap<>();
 
     private LyricsTranscriber() {
     }
@@ -83,6 +85,89 @@ public final class LyricsTranscriber {
         Stored stored = DiskCache.defaultCache().read(path(track), Stored.class);
         if (stored != null && stored.version() == VERSION) return CompletableFuture.completedFuture(Optional.ofNullable(cached(track)));
         return run(client, track, track.getIdentifier(), true);
+    }
+
+    public static long uncoveredFrom(AudioTrack track) {
+        Stored stored = DiskCache.defaultCache().read(path(track), Stored.class);
+        return uncoveredFrom(track, stored);
+    }
+
+    private static long uncoveredFrom(AudioTrack track, @Nullable Stored stored) {
+        AudioTrackInfo info = track.getInfo();
+        if (!track.isSeekable() || info.isStream || info.length <= 0) return -1;
+        if (stored == null || stored.version() != VERSION || stored.lines() == null || stored.lines().isEmpty()) return -1;
+        return uncoveredFrom(coveredMs(stored.coveredMs(), LyricsConverter.MAX_SECONDS * 1000L), info.length);
+    }
+
+    static long coveredMs(long storedMs, long windowMs) {
+        return storedMs > 0 ? storedMs : windowMs;
+    }
+
+    static long uncoveredFrom(long coveredMs, long lengthMs) {
+        return coveredMs + TAIL_MS >= lengthMs ? -1 : coveredMs;
+    }
+
+    public static boolean extensionDue(long uncoveredFrom, long positionMs) {
+        return extensionDue(uncoveredFrom, positionMs, LyricsConverter.MAX_SECONDS * 1000L);
+    }
+
+    static boolean extensionDue(long uncoveredFrom, long positionMs, long windowMs) {
+        return uncoveredFrom >= 0 && uncoveredFrom - positionMs < windowMs / 2;
+    }
+
+    public static CompletableFuture<Long> extend(MusicPlayerClient client, AudioTrack track) {
+        AsrClient asr = asr();
+        if (asr == null || !asr.isAvailable()) return CompletableFuture.failedFuture(new IOException("no asr endpoint available"));
+        String key = track.getIdentifier();
+        CompletableFuture<Long> job = EXTENDING.computeIfAbsent(key, started -> CompletableFuture
+                .supplyAsync(() -> DiskCache.defaultCache().read(path(track), Stored.class), TranslationJobs.EXECUTOR)
+                .thenCompose(stored -> extend(client, asr, track, stored)));
+        job.whenComplete((result, error) -> EXTENDING.remove(key, job));
+        return job;
+    }
+
+    private static CompletableFuture<Long> extend(MusicPlayerClient client, AsrClient asr, AudioTrack track, @Nullable Stored stored) {
+        AudioTrackInfo info = track.getInfo();
+        long from = uncoveredFrom(track, stored);
+        if (from < 0) return CompletableFuture.completedFuture(-1L);
+        int seconds = (int) Math.min(LyricsConverter.MAX_SECONDS, (info.length - from) / 1000 + 2);
+        long started = System.currentTimeMillis();
+        String language = stored.language() != null ? stored.language() : languageHint(info, null);
+        String prompt = prompt(info);
+        CompletableFuture<Long> job = ScratchCapture.capture(client.getAudioPlayerManager(), track, from, seconds)
+                .thenApplyAsync(captured -> {
+                    if (captured == null) throw new IllegalStateException("no audio captured from " + from + "ms");
+                    AsrClient.Transcript transcript;
+                    try {
+                        transcript = asr.transcribeDetailed(captured.wav(), language, prompt);
+                    } catch (IOException e) {
+                        throw new UncheckedIOException(e);
+                    }
+                    List<LyricLine> heard = LyricsTimestamper.placeRests(lines(transcript, captured.capturedMs()), VocalActivity.of(captured.wav()));
+                    List<AiLyricsStore.Line> joined = join(stored.lines(), heard, captured.startMs());
+                    long covered = captured.startMs() + captured.capturedMs();
+                    DiskCache.defaultCache().write(path(track), new Stored(joined, System.currentTimeMillis(), VERSION, covered, stored.language()));
+                    LOGGER.info("transcribed {}s more of {} from {}s ({}): {} line(s) now, {} letters added ({}ms)", captured.capturedMs() / 1000,
+                            info.title, captured.startMs() / 1000, language == null ? "auto" : language, joined.size(), letters(heard),
+                            System.currentTimeMillis() - started);
+                    return uncoveredFrom(covered, info.length);
+                }, TranslationJobs.EXECUTOR);
+        job.whenComplete((result, error) -> {
+            if (error != null) LOGGER.info("extending the transcribed lyrics failed for {}: {}", info.title, error.toString());
+        });
+        return job;
+    }
+
+    static List<AiLyricsStore.Line> join(List<AiLyricsStore.Line> earlier, List<LyricLine> heard, long startMs) {
+        List<AiLyricsStore.Line> joined = new ArrayList<>(earlier);
+        for (LyricLine line : heard) {
+            boolean rest = line.text().isBlank();
+            if (rest && !joined.isEmpty() && joined.getLast().text().isBlank()) continue;
+            long at = startMs + line.timeMs();
+            if (!joined.isEmpty() && at <= joined.getLast().timeMs()) at = joined.getLast().timeMs() + 1;
+            joined.add(new AiLyricsStore.Line(at, line.text()));
+        }
+        return joined;
     }
 
     public static CompletableFuture<Optional<Lyrics>> transcribeUncached(MusicPlayerClient client, AudioTrack track) {
@@ -126,7 +211,8 @@ public final class LyricsTranscriber {
                     if (persist) {
                         List<AiLyricsStore.Line> stored = new ArrayList<>();
                         for (LyricLine line : lines) stored.add(new AiLyricsStore.Line(line.timeMs(), line.text()));
-                        DiskCache.defaultCache().write(path(track), new Stored(usable ? stored : null, System.currentTimeMillis(), VERSION));
+                        DiskCache.defaultCache().write(path(track),
+                                new Stored(usable ? stored : null, System.currentTimeMillis(), VERSION, captured.capturedMs(), language));
                     }
                     LOGGER.info("transcribed lyrics for {} ({}, prompt {}): {} line(s), {} letters, {} ({}ms)", info.title,
                             language == null ? "auto" : language, prompt == null ? "none" : "'" + prompt + "'", lines.size(), letters(lines),

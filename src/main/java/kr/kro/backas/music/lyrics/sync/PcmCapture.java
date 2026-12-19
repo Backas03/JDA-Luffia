@@ -15,8 +15,10 @@ public final class PcmCapture {
     public static final int TARGET_RATE = 16000;
     public static final int DEFAULT_SECONDS = Math.max(20, Config.get().asr().autoSync().captureSeconds());
     public static final int MIN_SECONDS = 20;
+    static final int MISSED_SEEK_SECONDS = 5;
 
     private final AudioTrack track;
+    private final int inputRate;
     private final int outputRate;
     private final int decimation;
     private final short[] samples;
@@ -24,9 +26,19 @@ public final class PcmCapture {
     private int count;
     private float sum;
     private int accumulated;
+    private boolean awaitingSeek;
+    private long startMs;
+    private long skip;
+    private long unsought;
 
     public PcmCapture(@Nullable AudioTrack track, int sampleRate, int seconds) {
+        this(track, sampleRate, seconds, 0);
+    }
+
+    public PcmCapture(@Nullable AudioTrack track, int sampleRate, int seconds, long startMs) {
         this.track = track;
+        this.inputRate = sampleRate;
+        this.awaitingSeek = startMs > 0;
         this.decimation = Math.max(1, sampleRate / TARGET_RATE);
         this.outputRate = sampleRate / decimation;
         this.samples = new short[outputRate * seconds];
@@ -39,6 +51,25 @@ public final class PcmCapture {
 
     public CompletableFuture<byte[]> wav() {
         return wav;
+    }
+
+    public synchronized boolean started() {
+        return !awaitingSeek;
+    }
+
+    public synchronized boolean missedSeek() {
+        return awaitingSeek && unsought > (long) inputRate * MISSED_SEEK_SECONDS;
+    }
+
+    public synchronized long startMs() {
+        return startMs;
+    }
+
+    synchronized void sought(long requestedMs, long providedMs) {
+        if (!awaitingSeek) return;
+        awaitingSeek = false;
+        startMs = Math.max(requestedMs, providedMs);
+        skip = Math.max(0, requestedMs - providedMs) * inputRate / 1000;
     }
 
     public synchronized long capturedMs() {
@@ -54,7 +85,12 @@ public final class PcmCapture {
     }
 
     synchronized void feed(float[][] input, int offset, int length) {
-        if (count >= samples.length) return;
+        if (awaitingSeek) unsought += length;
+        if (awaitingSeek || count >= samples.length) return;
+        int dropped = (int) Math.min(skip, length);
+        skip -= dropped;
+        offset += dropped;
+        length -= dropped;
         int channels = input.length;
         for (int i = offset; i < offset + length; i++) {
             float mono = 0;
@@ -109,6 +145,7 @@ public final class PcmCapture {
 
         @Override
         public void seekPerformed(long requestedTime, long providedTime) {
+            sought(requestedTime, providedTime);
             downstream.seekPerformed(requestedTime, providedTime);
         }
 

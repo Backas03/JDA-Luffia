@@ -250,6 +250,10 @@ public class LyricsSession {
         return track;
     }
 
+    public Lyrics lyrics() {
+        return lyrics;
+    }
+
     public boolean isForTrack(AudioTrack other) {
         return other != null && other.getIdentifier().equals(track.getIdentifier());
     }

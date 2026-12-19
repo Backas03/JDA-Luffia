@@ -120,4 +120,54 @@ class LyricsTranscriberTest {
         assertNull(LyricsTranscriber.prompt(info("[Official MV]", "")));
         assertEquals("Artist", LyricsTranscriber.prompt(info("(Audio)", "Artist")));
     }
+
+    private static AiLyricsStore.Line stored(long at, String text) {
+        return new AiLyricsStore.Line(at, text);
+    }
+
+    @Test
+    void joinsALaterStretchOntoTheStoredLinesAtItsOwnStartTime() {
+        List<AiLyricsStore.Line> earlier = List.of(stored(0, ""), stored(880_000, "first part"), stored(899_230, ""));
+        List<LyricLine> heard = List.of(new LyricLine(0, ""), new LyricLine(4_200, "second part"), new LyricLine(9_000, ""),
+                new LyricLine(20_000, "more"));
+        assertEquals(List.of(stored(0, ""), stored(880_000, "first part"), stored(899_230, ""), stored(904_200, "second part"),
+                stored(909_000, ""), stored(920_000, "more")), LyricsTranscriber.join(earlier, heard, 900_000));
+    }
+
+    @Test
+    void joinedLinesStayInOrderWhenALaterStretchStartsBeforeTheLastStoredLine() {
+        List<AiLyricsStore.Line> earlier = List.of(stored(899_900, "tail"));
+        List<LyricLine> heard = List.of(new LyricLine(0, "head"), new LyricLine(0, ""), new LyricLine(5_000, "next"));
+        assertEquals(List.of(stored(899_900, "tail"), stored(899_901, "head"), stored(899_902, ""), stored(904_000, "next")),
+                LyricsTranscriber.join(earlier, heard, 899_000));
+        assertEquals(earlier, LyricsTranscriber.join(earlier, List.of(), 899_000));
+    }
+
+    @Test
+    void aTranscriptIsUnfinishedUntilItReachesTheLastHalfMinuteOfTheTrack() {
+        assertEquals(900_000, LyricsTranscriber.uncoveredFrom(900_000, 7_200_000));
+        assertEquals(900_000, LyricsTranscriber.uncoveredFrom(900_000, 930_001));
+        assertEquals(-1, LyricsTranscriber.uncoveredFrom(900_000, 930_000));
+        assertEquals(-1, LyricsTranscriber.uncoveredFrom(900_000, 240_000));
+        assertEquals(-1, LyricsTranscriber.uncoveredFrom(7_200_000, 7_200_000));
+    }
+
+    @Test
+    void transcriptsStoredBeforeCoverageWasRecordedCountAsOneFullStretch() throws Exception {
+        LyricsTranscriber.Stored legacy = new com.fasterxml.jackson.databind.ObjectMapper()
+                .readValue("{\"lines\":[{\"timeMs\":57830,\"text\":\"a\"}],\"at\":1,\"version\":5}", LyricsTranscriber.Stored.class);
+        assertEquals(0, legacy.coveredMs());
+        assertNull(legacy.language());
+        assertEquals(900_000, LyricsTranscriber.coveredMs(legacy.coveredMs(), 900_000));
+        assertEquals(1_800_000, LyricsTranscriber.coveredMs(1_800_000, 900_000));
+    }
+
+    @Test
+    void theNextStretchIsDueOnceLessThanHalfAStretchIsLeftAhead() {
+        assertFalse(LyricsTranscriber.extensionDue(900_000, 0, 900_000));
+        assertFalse(LyricsTranscriber.extensionDue(900_000, 450_000, 900_000));
+        assertTrue(LyricsTranscriber.extensionDue(900_000, 450_001, 900_000));
+        assertTrue(LyricsTranscriber.extensionDue(900_000, 5_000_000, 900_000));
+        assertFalse(LyricsTranscriber.extensionDue(-1, 5_000_000, 900_000));
+    }
 }

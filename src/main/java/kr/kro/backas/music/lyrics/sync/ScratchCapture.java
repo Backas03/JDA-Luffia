@@ -20,7 +20,11 @@ import java.util.concurrent.atomic.AtomicReference;
 
 public final class ScratchCapture {
 
-    public record Captured(byte[] wav, long capturedMs) {
+    public record Captured(byte[] wav, long capturedMs, long startMs) {
+
+        public Captured(byte[] wav, long capturedMs) {
+            this(wav, capturedMs, 0);
+        }
     }
 
     public record Progressive(CompletableFuture<PcmCapture> capture, CompletableFuture<Captured> done) {
@@ -32,42 +36,53 @@ public final class ScratchCapture {
     private static final long MIN_DEADLINE_MS = 90_000;
     private static final long DEADLINE_BASE_MS = 30_000;
     private static final double DEADLINE_PER_SECOND_MS = 1_500;
+    static final long SEEK_SLACK_MS = 5_000;
 
     private ScratchCapture() {
     }
 
     public static CompletableFuture<Captured> capture(AudioPlayerManager manager, AudioTrack track, int seconds) {
-        return CompletableFuture.supplyAsync(() -> decode(manager, track, seconds, null), TranslationJobs.EXECUTOR);
+        return capture(manager, track, 0, seconds);
+    }
+
+    public static CompletableFuture<Captured> capture(AudioPlayerManager manager, AudioTrack track, long startMs, int seconds) {
+        return CompletableFuture.supplyAsync(() -> decode(manager, track, startMs, seconds, null), TranslationJobs.EXECUTOR);
     }
 
     public static Progressive start(AudioPlayerManager manager, AudioTrack track, int seconds) {
         CompletableFuture<PcmCapture> capture = new CompletableFuture<>();
-        CompletableFuture<Captured> done = CompletableFuture.supplyAsync(() -> decode(manager, track, seconds, capture), TranslationJobs.EXECUTOR);
+        CompletableFuture<Captured> done = CompletableFuture.supplyAsync(() -> decode(manager, track, 0, seconds, capture), TranslationJobs.EXECUTOR);
         done.whenComplete((result, error) -> {
             if (!capture.isDone()) capture.complete(null);
         });
         return new Progressive(capture, done);
     }
 
+    static boolean landed(long askedMs, boolean started, long startMs) {
+        return started && startMs >= askedMs && startMs - askedMs <= SEEK_SLACK_MS;
+    }
+
     @Nullable
-    static Captured decode(AudioPlayerManager manager, AudioTrack track, int seconds, @Nullable CompletableFuture<PcmCapture> onCapture) {
+    static Captured decode(AudioPlayerManager manager, AudioTrack track, long startMs, int seconds,
+                           @Nullable CompletableFuture<PcmCapture> onCapture) {
         AtomicReference<PcmCapture> holder = new AtomicReference<>();
         AudioPlayer player = manager.createPlayer();
         try {
             PERMITS.acquire();
             try {
                 player.setFilterFactory((scratchTrack, format, output) -> {
-                    PcmCapture capture = new PcmCapture(scratchTrack, format.sampleRate, seconds);
+                    PcmCapture capture = new PcmCapture(scratchTrack, format.sampleRate, seconds, startMs);
                     if (holder.compareAndSet(null, capture) && onCapture != null) onCapture.complete(capture);
                     PcmCapture current = holder.get();
                     return List.<AudioFilter>of(current.tap(output));
                 });
                 AudioTrack clone = track.makeClone();
+                if (startMs > 0) clone.setPosition(startMs);
                 if (!player.startTrack(clone, false)) return null;
                 long deadline = System.currentTimeMillis() + Math.max(MIN_DEADLINE_MS, DEADLINE_BASE_MS + (long) (seconds * DEADLINE_PER_SECOND_MS));
                 while (System.currentTimeMillis() < deadline) {
                     PcmCapture capture = holder.get();
-                    if (capture != null && capture.wav().isDone()) break;
+                    if (capture != null && (capture.wav().isDone() || capture.missedSeek())) break;
                     AudioFrame frame;
                     try {
                         frame = player.provide(POLL_MS, TimeUnit.MILLISECONDS);
@@ -83,8 +98,12 @@ public final class ScratchCapture {
                     return null;
                 }
                 capture.finish();
+                if (startMs > 0 && !landed(startMs, capture.started(), capture.startMs())) {
+                    throw new IllegalStateException("scratch decode of " + track.getInfo().title + " asked for " + startMs + "ms and "
+                            + (capture.started() ? "landed at " + capture.startMs() + "ms" : "never sought"));
+                }
                 byte[] wav = capture.wav().getNow(null);
-                return wav == null ? null : new Captured(wav, capture.capturedMs());
+                return wav == null ? null : new Captured(wav, capture.capturedMs(), capture.startMs());
             } finally {
                 PERMITS.release();
             }
