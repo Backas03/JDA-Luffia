@@ -37,7 +37,10 @@ public final class LyricsTranscriber {
     private record Sung(long onsetMs, long endMs) {
     }
 
-    static final int VERSION = 5;
+    record Heard(List<LyricLine> lines, @Nullable String language) {
+    }
+
+    static final int VERSION = 6;
     private static final String UNCACHED_PREFIX = "uncached:";
     static final long TAIL_MS = 30_000;
     static final long REST_GAP_MS = 3_000;
@@ -50,6 +53,10 @@ public final class LyricsTranscriber {
     static final long SMEAR_MS = 3_000;
     private static final Pattern BRACKETED = Pattern.compile("^[\\[(（【♪].*[\\])）】♪]$");
     static final int MAX_PROMPT_LENGTH = 100;
+    static final String ENGLISH = "en";
+    static final double ENGLISH_SHARE = 0.8;
+    static final int MIN_ENGLISH_LETTERS = 60;
+    static final int DENSE_SCRIPT_WEIGHT = 3;
     static final long LANGUAGE_GUESS_TIMEOUT_MS = 30_000;
     private static final Set<String> HINTABLE_LANGUAGES = Set.of("ko", "ja", "en", "zh");
     private static final Pattern PROMPT_BRACKETS = Pattern.compile("\\([^)]*\\)|\\[[^\\]]*\\]|【[^】]*】|（[^）]*）|［[^］]*］|〔[^〕]*〕");
@@ -59,8 +66,9 @@ public final class LyricsTranscriber {
     private static final Pattern PROMPT_EDGES = Pattern.compile("^[\\s\\-–—|｜/:：・]+|[\\s\\-–—|｜/:：・]+$");
     private static final List<String> HALLUCINATIONS = List.of(
             "ご視聴ありがとう", "ご清聴ありがとう", "チャンネル登録", "高評価", "作詞", "作曲", "編曲", "字幕",
-            "시청해 주셔서", "구독", "좋아요와", "자막",
+            "시청해 주셔서", "시청해주셔서", "구독", "좋아요와", "자막", "다음 영상에서", "이 시각 세계", "mbc 뉴스",
             "thank you for watching", "thanks for watching", "subscribe", "subtitles by", "transcribed by");
+    private static final Set<String> SOUND_TAGS = Set.of("음악", "音楽", "music");
     private static final Logger LOGGER = LoggerFactory.getLogger(LyricsTranscriber.class);
     private static final Map<String, CompletableFuture<Optional<Lyrics>>> IN_FLIGHT = new ConcurrentHashMap<>();
     private static final Map<String, CompletableFuture<Long>> EXTENDING = new ConcurrentHashMap<>();
@@ -137,18 +145,18 @@ public final class LyricsTranscriber {
         CompletableFuture<Long> job = ScratchCapture.capture(client.getAudioPlayerManager(), track, from, seconds)
                 .thenApplyAsync(captured -> {
                     if (captured == null) throw new IllegalStateException("no audio captured from " + from + "ms");
-                    AsrClient.Transcript transcript;
+                    Heard stretch;
                     try {
-                        transcript = asr.transcribeDetailed(captured.wav(), language, prompt);
+                        stretch = hear(asr, captured.wav(), captured.capturedMs(), language, prompt);
                     } catch (IOException e) {
                         throw new UncheckedIOException(e);
                     }
-                    List<LyricLine> heard = LyricsTimestamper.placeRests(lines(transcript, captured.capturedMs()), VocalActivity.of(captured.wav()));
+                    List<LyricLine> heard = LyricsTimestamper.placeRests(stretch.lines(), VocalActivity.of(captured.wav()));
                     List<AiLyricsStore.Line> joined = join(stored.lines(), heard, captured.startMs());
                     long covered = captured.startMs() + captured.capturedMs();
                     DiskCache.defaultCache().write(path(track), new Stored(joined, System.currentTimeMillis(), VERSION, covered, stored.language()));
                     LOGGER.info("transcribed {}s more of {} from {}s ({}): {} line(s) now, {} letters added ({}ms)", captured.capturedMs() / 1000,
-                            info.title, captured.startMs() / 1000, language == null ? "auto" : language, joined.size(), letters(heard),
+                            info.title, captured.startMs() / 1000, stretch.language() == null ? "auto" : stretch.language(), joined.size(), letters(heard),
                             System.currentTimeMillis() - started);
                     return uncoveredFrom(covered, info.length);
                 }, TranslationJobs.EXECUTOR);
@@ -199,20 +207,21 @@ public final class LyricsTranscriber {
                         LOGGER.info("not enough audio captured to transcribe lyrics for {}", info.title);
                         return Optional.<Lyrics>empty();
                     }
-                    String language = languageHint(info, spoken.join());
-                    AsrClient.Transcript transcript;
+                    String hinted = languageHint(info, spoken.join());
+                    Heard heard;
                     try {
-                        transcript = asr.transcribeDetailed(captured.wav(), language, prompt);
+                        heard = hear(asr, captured.wav(), captured.capturedMs(), hinted, prompt);
                     } catch (IOException e) {
                         throw new UncheckedIOException(e);
                     }
-                    List<LyricLine> lines = LyricsTimestamper.placeRests(lines(transcript, captured.capturedMs()), VocalActivity.of(captured.wav()));
+                    String language = heard.language();
+                    List<LyricLine> lines = LyricsTimestamper.placeRests(heard.lines(), VocalActivity.of(captured.wav()));
                     boolean usable = letters(lines) >= Config.get().asr().transcribe().minLetters();
                     if (persist) {
                         List<AiLyricsStore.Line> stored = new ArrayList<>();
                         for (LyricLine line : lines) stored.add(new AiLyricsStore.Line(line.timeMs(), line.text()));
                         DiskCache.defaultCache().write(path(track),
-                                new Stored(usable ? stored : null, System.currentTimeMillis(), VERSION, captured.capturedMs(), language));
+                                new Stored(usable ? stored : null, System.currentTimeMillis(), VERSION, captured.capturedMs(), hinted));
                     }
                     LOGGER.info("transcribed lyrics for {} ({}, prompt {}): {} line(s), {} letters, {} ({}ms)", info.title,
                             language == null ? "auto" : language, prompt == null ? "none" : "'" + prompt + "'", lines.size(), letters(lines),
@@ -223,6 +232,41 @@ public final class LyricsTranscriber {
             if (error != null) LOGGER.info("lyrics transcription failed for {}: {}", info.title, error.toString());
         });
         return job;
+    }
+
+    static Heard hear(AsrClient asr, byte[] wav, long audioMs, @Nullable String language, @Nullable String prompt) throws IOException {
+        List<LyricLine> lines = lines(asr.transcribeDetailed(wav, language, prompt), audioMs);
+        if (!sungInEnglish(language, lines)) return new Heard(lines, language);
+        try {
+            List<LyricLine> again = lines(asr.transcribeDetailed(wav, ENGLISH, null), audioMs);
+            if (letters(again) * 2 >= letters(lines)) {
+                LOGGER.info("lyrics hinted as {} came out in english, so they were transcribed again as english: {} line(s) instead of {}",
+                        language, again.size(), lines.size());
+                return new Heard(again, ENGLISH);
+            }
+            LOGGER.info("transcribing again as english gave too little ({} of {} letters), keeping the {} lyrics", letters(again), letters(lines), language);
+        } catch (IOException e) {
+            if (Thread.currentThread().isInterrupted()) throw e;
+            LOGGER.info("could not transcribe again as english, keeping the {} lyrics: {}", language, e.toString());
+        }
+        return new Heard(lines, language);
+    }
+
+    static boolean sungInEnglish(@Nullable String language, List<LyricLine> lines) {
+        if (language == null || language.equals(ENGLISH)) return false;
+        int english = 0;
+        int other = 0;
+        for (LyricLine line : lines) {
+            String text = line.text();
+            for (int i = 0; i < text.length(); ) {
+                int cp = text.codePointAt(i);
+                i += Character.charCount(cp);
+                if (!Character.isLetter(cp)) continue;
+                if (Character.UnicodeScript.of(cp) == Character.UnicodeScript.LATIN) english++;
+                else other += DENSE_SCRIPT_WEIGHT;
+            }
+        }
+        return english >= MIN_ENGLISH_LETTERS && english >= ENGLISH_SHARE * (english + other);
     }
 
     static List<LyricLine> lines(AsrClient.Transcript transcript, long audioMs) {
@@ -305,7 +349,11 @@ public final class LyricsTranscriber {
     }
 
     static boolean isLyric(String text) {
-        if (LyricsAligner.normalize(text).isEmpty() || BRACKETED.matcher(text).matches()) return false;
+        String normalized = LyricsAligner.normalize(text);
+        if (normalized.isEmpty() || BRACKETED.matcher(text).matches()) return false;
+        for (String tag : SOUND_TAGS) {
+            if (normalized.replace(tag, "").isEmpty()) return false;
+        }
         String lower = text.toLowerCase(Locale.ROOT);
         for (String phrase : HALLUCINATIONS) {
             if (lower.contains(phrase)) return false;

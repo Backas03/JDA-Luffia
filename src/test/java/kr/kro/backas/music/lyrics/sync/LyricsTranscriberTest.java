@@ -1,10 +1,16 @@
 package kr.kro.backas.music.lyrics.sync;
 
 import com.sedmelluq.discord.lavaplayer.track.AudioTrackInfo;
+import com.sun.net.httpserver.HttpServer;
 import kr.kro.backas.music.lyrics.LyricLine;
 import org.junit.jupiter.api.Test;
 
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -80,6 +86,146 @@ class LyricsTranscriberTest {
         assertFalse(LyricsTranscriber.isLyric("작사 작곡 편곡 구독"));
         assertFalse(LyricsTranscriber.isLyric("(音楽)"));
         assertFalse(LyricsTranscriber.isLyric("...♪"));
+    }
+
+    @Test
+    void rejectsKoreanSignOffsAndBareSoundTagsHeardOverInstrumentals() {
+        assertFalse(LyricsTranscriber.isLyric("다음 영상에서 만나요."));
+        assertFalse(LyricsTranscriber.isLyric("이 시각 세계였습니다."));
+        assertFalse(LyricsTranscriber.isLyric("시청해주셔서 감사합니다"));
+        assertFalse(LyricsTranscriber.isLyric("음악"));
+        assertFalse(LyricsTranscriber.isLyric("Music."));
+        assertFalse(LyricsTranscriber.isLyric("음악 음악"));
+        assertFalse(LyricsTranscriber.isLyric("Music, music"));
+        assertTrue(LyricsTranscriber.isLyric("음악이 흐르면"));
+        assertTrue(LyricsTranscriber.isLyric("Music makes me lose control"));
+    }
+
+    private static List<LyricLine> sungLines(String... texts) {
+        List<LyricLine> lines = new ArrayList<>();
+        for (String text : texts) lines.add(new LyricLine(lines.size() * 4_000L, text));
+        return lines;
+    }
+
+    @Test
+    void lyricsHintedAsAnotherLanguageButHeardAlmostOnlyInLatinLettersWereSungInEnglish() {
+        List<LyricLine> carols = sungLines("You will get a sentimental feeling", "", "모집과 전투", "Rockin' around the Christmas tree",
+                "Have a happy holiday", "Everyone dancing merrily in the new old fashioned way");
+        assertTrue(LyricsTranscriber.sungInEnglish("ko", carols));
+        assertTrue(LyricsTranscriber.sungInEnglish("ja", carols));
+        assertFalse(LyricsTranscriber.sungInEnglish("en", carols));
+        assertFalse(LyricsTranscriber.sungInEnglish(null, carols));
+    }
+
+    @Test
+    void songsMixingTheirOwnLanguageWithEnglishHooksOrSayingLittleKeepTheirHint() {
+        assertFalse(LyricsTranscriber.sungInEnglish("ko", sungLines(
+                "너를 처음 본 그 순간부터 내 맘은 온통 너로 가득해",
+                "Baby I'm falling in love with you tonight",
+                "이 밤이 지나면 다시 볼 수 없을까 봐 잠들지 못해",
+                "Hold me tight and never let me go again",
+                "말하지 않아도 알 수 있는 우리 둘만의 이야기",
+                "Tell me that you feel the same way too",
+                "끝나지 않을 노래처럼 계속 너를 부를게",
+                "Stay with me until the morning comes around")));
+        assertFalse(LyricsTranscriber.sungInEnglish("ko", sungLines("Oh yeah", "Hey")));
+        assertFalse(LyricsTranscriber.sungInEnglish("ko", List.of()));
+    }
+
+    @Test
+    void aSongWithThreeLinesInTenInItsOwnLanguageKeepsItsHintThoughLatinLettersFarOutnumberTheRest() {
+        List<LyricLine> hooks = sungLines(
+                "I got a feeling that tonight is gonna be the one",
+                "Dancing in the moonlight with my heart on fire",
+                "너와 함께라면 어디든 좋아",
+                "Take my hand and never let it go oh no",
+                "Running through the city like we own the night",
+                "네가 있어 난 두렵지 않아 이제",
+                "이 순간이 영원하길 바라",
+                "Say you want me say you need me right now",
+                "We can light it up like the stars above",
+                "Nothing's gonna stop us now we're on our way");
+        int latin = 0;
+        int letters = 0;
+        for (LyricLine line : hooks) {
+            for (char c : line.text().toCharArray()) {
+                if (!Character.isLetter(c)) continue;
+                letters++;
+                if (c < 0x250) latin++;
+            }
+        }
+        assertTrue(latin >= 0.85 * letters);
+        assertFalse(LyricsTranscriber.sungInEnglish("ko", hooks));
+    }
+
+    private static String transcript(String... texts) {
+        StringBuilder json = new StringBuilder("{\"segments\":[");
+        for (int i = 0; i < texts.length; i++) {
+            if (i > 0) json.append(',');
+            json.append("{\"start\":").append(i * 4).append(".0,\"end\":").append(i * 4 + 3).append(".0,\"text\":\"").append(texts[i]).append("\"}");
+        }
+        return json.append("]}").toString();
+    }
+
+    private static HttpServer asr(Map<String, String> answers, List<String> requests) throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/v1/audio/transcriptions", exchange -> {
+            String request = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.ISO_8859_1);
+            String language = request.split("name=\"language\"\r\n\r\n", 2)[1].split("\r\n", 2)[0];
+            requests.add(language + (request.contains("name=\"prompt\"") ? " prompted" : ""));
+            String answer = answers.get(language);
+            byte[] body = (answer == null ? "down" : answer).getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(answer == null ? 500 : 200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        server.start();
+        return server;
+    }
+
+    private static final String[] MISHEARD = {"You will get a sentimental feeling", "모집과 전투", "Rockin' around the Christmas tree",
+            "Have a happy holiday"};
+    private static final String[] ENGLISH = {"You will get a sentimental feeling when you hear", "Voices singing let's be jolly",
+            "Rockin' around the Christmas tree", "Have a happy holiday"};
+
+    @Test
+    void transcribesAgainAsEnglishWithoutThePromptWhenAHintedLanguageComesOutInEnglish() throws Exception {
+        List<String> requests = new CopyOnWriteArrayList<>();
+        HttpServer server = asr(Map.of("ko", transcript(MISHEARD), "en", transcript(ENGLISH)), requests);
+        try {
+            AsrClient client = new AsrClient("http://127.0.0.1:" + server.getAddress().getPort());
+            LyricsTranscriber.Heard heard = LyricsTranscriber.hear(client, LeadingQuietTest.wav(20, 0.3), 20_000, "ko", "노마카세 - 캐롤");
+            assertEquals("en", heard.language());
+            assertEquals(List.of(ENGLISH), heard.lines().stream().map(LyricLine::text).filter(text -> !text.isEmpty()).toList());
+            assertEquals(List.of("ko prompted", "en"), requests);
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void keepsTheFirstLyricsWhenTheyMatchTheHintOrTheEnglishPassFailsOrHearsFarLess() throws Exception {
+        List<String> requests = new CopyOnWriteArrayList<>();
+        HttpServer korean = asr(Map.of("ko", transcript("너를 처음 본 그 순간부터", "Baby I'm falling in love")), requests);
+        HttpServer failing = asr(Map.of("ko", transcript(MISHEARD)), requests);
+        HttpServer quiet = asr(Map.of("ko", transcript(MISHEARD), "en", transcript("Oh")), requests);
+        try {
+            byte[] wav = LeadingQuietTest.wav(20, 0.3);
+            LyricsTranscriber.Heard matching = LyricsTranscriber.hear(new AsrClient("http://127.0.0.1:" + korean.getAddress().getPort()), wav, 20_000, "ko", null);
+            assertEquals("ko", matching.language());
+            assertEquals(List.of("ko"), requests);
+            for (HttpServer server : List.of(failing, quiet)) {
+                requests.clear();
+                LyricsTranscriber.Heard kept = LyricsTranscriber.hear(new AsrClient("http://127.0.0.1:" + server.getAddress().getPort()), wav, 20_000, "ko", null);
+                assertEquals("ko", kept.language());
+                assertTrue(kept.lines().stream().anyMatch(line -> line.text().equals("모집과 전투")));
+                assertEquals(List.of("ko", "en"), requests);
+            }
+        } finally {
+            korean.stop(0);
+            failing.stop(0);
+            quiet.stop(0);
+        }
     }
 
     private static AudioTrackInfo info(String title, String author) {
