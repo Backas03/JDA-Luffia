@@ -212,6 +212,7 @@ public final class LyricsPresenter {
         }
         client.setLyricsSession(session);
         session.start();
+        if (card != null && lyrics.aiGenerated()) TranscriptFollower.follow(client, track, card);
     }
 
     public static void presentOnCard(MusicPlayerClient client, AudioTrack track, TrackCard card, long offsetMs) {
