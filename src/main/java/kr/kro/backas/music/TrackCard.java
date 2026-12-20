@@ -56,6 +56,7 @@ public final class TrackCard {
     private final MusicPlayerClient client;
     private final AudioTrack track;
     private final long channelId;
+    private final long botId;
     private final MessageChannel recordChannel;
     private final AtomicBoolean closed = new AtomicBoolean();
     private volatile AgingMessage message = new AgingMessage(new CompletableFuture<>());
@@ -70,10 +71,11 @@ public final class TrackCard {
     @Nullable
     private volatile String lyricsSource;
 
-    private TrackCard(MusicPlayerClient client, AudioTrack track, long channelId, @Nullable MessageChannel recordChannel) {
+    private TrackCard(MusicPlayerClient client, AudioTrack track, long channelId, long botId, @Nullable MessageChannel recordChannel) {
         this.client = client;
         this.track = track;
         this.channelId = channelId;
+        this.botId = botId;
         this.recordChannel = recordChannel;
     }
 
@@ -89,7 +91,8 @@ public final class TrackCard {
     private static TrackCard send(MusicPlayerClient client, AudioTrack track, MessageChannel channel, @Nullable InteractionHook hook,
                                   @Nullable MessageChannel recordChannel) {
         List<TextDisplay> body = List.of(TextDisplay.of("-# " + LOOKING_UP));
-        TrackCard card = new TrackCard(client, track, channel.getIdLong(), recordChannel);
+        long botId = (hook != null ? hook.getJDA() : channel.getJDA()).getSelfUser().getIdLong();
+        TrackCard card = new TrackCard(client, track, channel.getIdLong(), botId, recordChannel);
         card.lastBody = body;
         String bannerUrl = MusicEmbeds.bannerOf(track);
         CompletableFuture<Message> sent = CompletableFuture
@@ -195,6 +198,10 @@ public final class TrackCard {
 
     public long channelId() {
         return channelId;
+    }
+
+    public long botId() {
+        return botId;
     }
 
     public CompletableFuture<Message> sent() {
