@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PreciseOffsetTest {
@@ -61,6 +62,46 @@ class PreciseOffsetTest {
         assertTrue(PreciseOffset.select(lines(10_000, 30_000, 75_000), CAPTURED_MS).isEmpty());
         assertTrue(PreciseOffset.select(lines(10_000, 20_000, 30_000), 40_000).isEmpty());
         assertEquals(3, PreciseOffset.select(lines(10_000, 20_000, 30_000), 50_001).size());
+    }
+
+    @Test
+    void aSongThatStartsSingingEarlyIsHeardFromItsStart() {
+        assertEquals(0, PreciseOffset.windowStart(lines(10_000, 30_000, 69_999, 75_000), CAPTURED_MS));
+        assertEquals(0, PreciseOffset.windowStart(lines(), CAPTURED_MS));
+    }
+
+    @Test
+    void aLongIntroMovesTheWindowToFifteenSecondsBeforeTheFirstSungLine() {
+        List<LyricLine> late = lines(59_380, 66_930, 74_320, 81_780, 89_280, 96_900);
+        assertTrue(PreciseOffset.select(late, CAPTURED_MS).isEmpty());
+        assertEquals(44_380, PreciseOffset.windowStart(late, CAPTURED_MS));
+        assertEquals(6, PreciseOffset.select(PreciseOffset.shift(late, 44_380), CAPTURED_MS).size());
+    }
+
+    @Test
+    void theWindowSkipsALoneOpeningLineAndUnsungLines() {
+        List<LyricLine> scattered = List.of(
+                new LyricLine(5_000, "yeah"),
+                new LyricLine(90_000, ""),
+                new LyricLine(95_000, LyricsSession.REST),
+                new LyricLine(100_000, "one"),
+                new LyricLine(105_000, "two"),
+                new LyricLine(110_000, "three"));
+        assertEquals(85_000, PreciseOffset.windowStart(scattered, CAPTURED_MS));
+    }
+
+    @Test
+    void lyricsTooSparseForAnyWindowStayAtTheStart() {
+        assertEquals(0, PreciseOffset.windowStart(lines(80_000, 160_000, 240_000, 320_000), CAPTURED_MS));
+    }
+
+    @Test
+    void shiftingDropsLinesBeforeTheWindowAndCountsFromItsStart() {
+        List<LyricLine> all = lines(10_000, 44_380, 59_380, 66_930);
+        assertSame(all, PreciseOffset.shift(all, 0));
+        List<LyricLine> shifted = PreciseOffset.shift(all, 44_380);
+        assertEquals(List.of(0L, 15_000L, 22_550L), shifted.stream().map(LyricLine::timeMs).toList());
+        assertEquals(List.of("line 1", "line 2", "line 3"), shifted.stream().map(LyricLine::text).toList());
     }
 
     @Test
