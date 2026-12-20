@@ -13,6 +13,7 @@ public final class PreciseOffset {
 
     static final long END_MARGIN_MS = 20_000;
     static final int MIN_LINES = 3;
+    static final long WINDOW_LEAD_MS = 15_000;
 
     private PreciseOffset() {
     }
@@ -25,6 +26,25 @@ public final class PreciseOffset {
             if (LyricsJumps.sung(line) && times.add(line.timeMs())) selected.add(line);
         }
         return selected.size() < MIN_LINES ? List.of() : selected;
+    }
+
+    public static long windowStart(List<LyricLine> lines, long windowMs) {
+        if (!select(lines, windowMs).isEmpty()) return 0;
+        for (LyricLine line : lines) {
+            long start = line.timeMs() - WINDOW_LEAD_MS;
+            if (start <= 0 || !LyricsJumps.sung(line)) continue;
+            if (!select(shift(lines, start), windowMs).isEmpty()) return start;
+        }
+        return 0;
+    }
+
+    public static List<LyricLine> shift(List<LyricLine> lines, long startMs) {
+        if (startMs <= 0) return lines;
+        List<LyricLine> shifted = new ArrayList<>();
+        for (LyricLine line : lines) {
+            if (line.timeMs() >= startMs) shifted.add(new LyricLine(line.timeMs() - startMs, line.text()));
+        }
+        return shifted;
     }
 
     public static Optional<LyricsAligner.Alignment> compute(List<LyricLine> sent, List<LineAlignClient.LineResult> results, long capturedMs) {

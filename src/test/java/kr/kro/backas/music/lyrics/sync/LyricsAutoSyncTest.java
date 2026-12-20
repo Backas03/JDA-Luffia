@@ -99,6 +99,26 @@ class LyricsAutoSyncTest {
     }
 
     @Test
+    void aWindowTakenLaterInTheSongCountsLyricTimesFromItsStart() throws Exception {
+        Lyrics lateStart = new Lyrics("t", "a", null, List.of(
+                new LyricLine(59_380, "first line"),
+                new LyricLine(66_930, "second line"),
+                new LyricLine(74_320, "third line"),
+                new LyricLine(81_780, "fourth line"),
+                new LyricLine(140_000, "past the window")), false);
+        AtomicInteger alignerHits = new AtomicInteger();
+        LineAlignClient aligner = new LineAlignClient(serve(200, onsets(16.5, 24.05, 31.44, 38.9), alignerHits), 10);
+        ScratchCapture.Captured window = new ScratchCapture.Captured(LeadingQuietTest.wav(3, 0.3), CAPTURED_MS, 44_380);
+        LyricsOffsets store = store();
+        CompletableFuture<Void> fellBack = new CompletableFuture<>();
+        LyricsAutoSync.Result result = LyricsAutoSync.run(ID, "t", window, null, aligner, lateStart, store, fellBack, System.currentTimeMillis());
+        assertTrue(result.precise());
+        assertEquals(-1_500, result.alignment().orElseThrow().offsetMs());
+        assertEquals(1, alignerHits.get());
+        assertEquals(-1_500, store.get(ID).offsetMs());
+    }
+
+    @Test
     void anAlignerServerErrorFallsBackToTheAsrPath() throws Exception {
         AtomicInteger asrHits = new AtomicInteger();
         LineAlignClient aligner = new LineAlignClient(serve(500, "{\"error\":{\"message\":\"boom\"}}", new AtomicInteger()), 10);
