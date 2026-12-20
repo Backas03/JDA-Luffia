@@ -110,6 +110,7 @@ public class LyricsSession {
     private long lastEditAt;
     private long lastContentEditAt;
     private final AtomicLong editInFlightSince = new AtomicLong();
+    private final EditTimings timings = new EditTimings();
     private final AtomicBoolean stopped = new AtomicBoolean(false);
 
     public LyricsSession(MusicPlayerClient client,
@@ -300,6 +301,8 @@ public class LyricsSession {
         if (ticker != null) ticker.cancel(false);
         TranslationJobs.Job current = job;
         if (current != null) current.cancel();
+        String displayed = timings.summary();
+        if (displayed != null) LOGGER.info("lyric display for {}: {}", track.getInfo().title, displayed);
         return true;
     }
 
@@ -537,6 +540,8 @@ public class LyricsSession {
                     : EditRateLimiter.tryAcquire(channelId);
             if (!acquired) return;
             editInFlightSince.set(now);
+            boolean advanced = index >= 0 && index == shownIndex + 1;
+            if (advanced) timings.sent((long) ((position - lyrics.synced().get(index).timeMs()) / Math.max(0.1, speed)), leadMs);
             shownIndex = index;
             shownTranslation = translation;
             shownPronunciation = pronunciation;
@@ -551,10 +556,13 @@ public class LyricsSession {
                     .whenComplete((result, error) -> {
                         editInFlightSince.compareAndSet(now, 0);
                         if (error == null) {
+                            long took = System.currentTimeMillis() - now;
                             autoSync.shown(syncNote, now);
-                            EditLatency.record(channelId, System.currentTimeMillis() - now);
+                            EditLatency.record(channelId, took);
+                            timings.answered(took, advanced);
                             return;
                         }
+                        timings.failed();
                         if (TrackCard.isGone(error)) {
                             LOGGER.info("lyrics message for {} was deleted, stopping until the next track", track.getInfo().title);
                             halt();
