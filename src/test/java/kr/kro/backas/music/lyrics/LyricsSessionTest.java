@@ -4,6 +4,7 @@ import net.dv8tion.jda.api.components.buttons.Button;
 import net.dv8tion.jda.api.components.container.ContainerChildComponent;
 import net.dv8tion.jda.api.components.section.Section;
 import net.dv8tion.jda.api.components.textdisplay.TextDisplay;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -15,37 +16,69 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class LyricsSessionTest {
 
+    @AfterEach
+    void forgetIcons() {
+        NoteIcons.forget();
+    }
+
     @Test
-    void aiNoteTakesTheLineUnderTheClockInsteadOfTheBlankLineAbove() {
+    void aiNoteTakesTheBlankLineAboveTheClockSoTheClockNeverMoves() {
         LyricsSession.Body withNote = new LyricsSession.Body("lyrics", "-# filler", "1:38 — 4:22", LyricsSession.AUTO_PENDING_NOTE, "");
         LyricsSession.Body withoutNote = new LyricsSession.Body("lyrics", "-# filler", "1:38 — 4:22", null, "");
 
-        assertEquals("-# 1:38 — 4:22\n-# AI 보정 중", withNote.block());
+        assertEquals("-# AI 보정 중\n-# 1:38 — 4:22", withNote.block());
         assertEquals("-# " + LyricsSession.SLOT_BLANK + "\n-# 1:38 — 4:22", withoutNote.block());
+        assertEquals(withNote.block().split("\n")[1], withoutNote.block().split("\n")[1]);
         assertEquals(withNote.block().split("\n").length, withoutNote.block().split("\n").length);
         assertEquals("lyrics\n-# filler\n-# 1:38 — 4:22\n-# AI 보정 중", withNote.whole());
     }
 
     @Test
     void pingNoteSharesTheAiNoteLineSoTheCardStaysTwoLines() {
-        assertEquals("AI 정밀 보정 중 | 서버 핑 보정 중", LyricsSession.withPingNote(AutoSyncNote.PRECISE_PENDING_NOTE, true));
-        assertEquals("서버 핑 보정 중", LyricsSession.withPingNote(null, true));
-        assertEquals(AutoSyncNote.POWERED_BY_NOTE, LyricsSession.withPingNote(AutoSyncNote.POWERED_BY_NOTE, false));
-        assertNull(LyricsSession.withPingNote(null, false));
+        assertEquals("AI 정밀 보정 중 | 서버 핑 보정 중", LyricsSession.withPingNote(AutoSyncNote.PRECISE_PENDING_NOTE, true, 7));
+        assertEquals("서버 핑 보정 중", LyricsSession.withPingNote(null, true, 7));
+        assertEquals(AutoSyncNote.POWERED_BY_NOTE, LyricsSession.withPingNote(AutoSyncNote.POWERED_BY_NOTE, false, 7));
+        assertNull(LyricsSession.withPingNote(null, false, 7));
 
         LyricsSession.Body both = new LyricsSession.Body("lyrics", "-# filler", "0:13 — 4:22",
-                LyricsSession.withPingNote(AutoSyncNote.POWERED_BY_NOTE, true), "");
+                LyricsSession.withPingNote(AutoSyncNote.POWERED_BY_NOTE, true, 7), "");
         LyricsSession.Body alone = new LyricsSession.Body("lyrics", "-# filler", "0:14 — 4:22",
-                LyricsSession.withPingNote(null, true), "");
+                LyricsSession.withPingNote(null, true, 7), "");
 
         LyricsSession.Body none = new LyricsSession.Body("lyrics", "-# filler", "0:21 — 4:22", null, "");
 
-        assertEquals("-# 0:13 — 4:22\n-# powered by VocaLRC™ | 서버 핑 보정 중", both.block());
+        assertEquals("-# powered by VocaLRC™ | 서버 핑 보정 중\n-# 0:13 — 4:22", both.block());
         assertEquals("lyrics\n-# filler\n-# 0:13 — 4:22\n-# powered by VocaLRC™ | 서버 핑 보정 중", both.whole());
-        assertEquals("-# 0:14 — 4:22\n-# 서버 핑 보정 중", alone.block());
+        assertEquals("-# 서버 핑 보정 중\n-# 0:14 — 4:22", alone.block());
         assertEquals(2, both.block().split("\n").length);
         assertEquals(2, alone.block().split("\n").length);
         assertEquals(2, none.block().split("\n").length);
+    }
+
+    @Test
+    void uploadedIconsReplaceTheWordingAndTheDivider() {
+        NoteIcons.remember(7, NoteIcons.Kind.AI, "<a:ai:1>");
+        NoteIcons.remember(7, NoteIcons.Kind.PING, "<a:ping:2>");
+        AutoSyncNote notes = new AutoSyncNote(7);
+        notes.start(true);
+
+        assertEquals("<a:ai:1> AI 정밀 보정" + NoteIcons.SEPARATOR + "<a:ping:2> 핑 보정", LyricsSession.withPingNote(notes.note(1_000), true, 7));
+        assertEquals("<a:ping:2> 핑 보정", LyricsSession.withPingNote(null, true, 7));
+        assertEquals("<a:ai:1> AI 정밀 보정", LyricsSession.withPingNote(notes.note(1_000), false, 7));
+        AutoSyncNote otherBot = new AutoSyncNote(8);
+        otherBot.start(true);
+        assertEquals("AI 정밀 보정 중 | 서버 핑 보정 중", LyricsSession.withPingNote(otherBot.note(1_000), true, 8));
+
+        LyricsSession.Body card = new LyricsSession.Body("lyrics", "-# filler", "0:30 — 3:27",
+                LyricsSession.withPingNote(notes.note(1_000), true, 7), "");
+        assertEquals("-# <a:ai:1> AI 정밀 보정" + NoteIcons.SEPARATOR + "<a:ping:2> 핑 보정\n-# 0:30 — 3:27", card.block());
+    }
+
+    @Test
+    void aPingIconAloneStillDropsTheDividerAfterAPlainNote() {
+        NoteIcons.remember(7, NoteIcons.Kind.PING, "<a:ping:2>");
+
+        assertEquals("AI 정밀 보정 중" + NoteIcons.SEPARATOR + "<a:ping:2> 핑 보정", LyricsSession.withPingNote(AutoSyncNote.PRECISE_PENDING_NOTE, true, 7));
     }
 
     @Test

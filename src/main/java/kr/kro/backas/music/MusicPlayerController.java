@@ -14,6 +14,7 @@ import kr.kro.backas.music.lyrics.LyricsConversions;
 import kr.kro.backas.music.lyrics.LyricsExpansions;
 import kr.kro.backas.music.lyrics.LyricsFeedback;
 import kr.kro.backas.music.lyrics.LyricsSources;
+import kr.kro.backas.music.lyrics.NoteIcons;
 import kr.kro.backas.music.lyrics.SpotifyLyricsClient;
 import kr.kro.backas.music.lyrics.TranslationClient;
 import kr.kro.backas.music.lyrics.sync.AsrClient;
@@ -172,6 +173,7 @@ public class MusicPlayerController extends ListenerAdapter {
         discordAPI.addEventListener(new TrackCardControls());
         discordAPI.addEventListener(new ControlPanel());
         discordAPI.addEventListener(lyricsFeedback);
+        NoteIcons.install(discordAPI);
         LOGGER.info("music bot registered: {} ({} guilds)", discordAPI.getSelfUser().getName(), discordAPI.getGuilds().size());
     }
 

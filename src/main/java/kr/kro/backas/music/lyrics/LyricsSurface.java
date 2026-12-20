@@ -16,6 +16,8 @@ interface LyricsSurface {
 
     long channelId();
 
+    long botId();
+
     boolean showsSong();
 
     Container frame(TextDisplay body, @Nullable ActionRow actions);
@@ -44,17 +46,24 @@ interface LyricsSurface {
     final class MessageSurface implements LyricsSurface {
         private final AgingMessage message;
         private final long channelId;
+        private final long botId;
         private final AudioTrack track;
 
         private MessageSurface(Message message, AudioTrack track) {
             this.message = new AgingMessage(CompletableFuture.completedFuture(message));
             this.channelId = message.getChannel().getIdLong();
+            this.botId = message.getAuthor().getIdLong();
             this.track = track;
         }
 
         @Override
         public long channelId() {
             return channelId;
+        }
+
+        @Override
+        public long botId() {
+            return botId;
         }
 
         @Override
@@ -88,6 +97,11 @@ interface LyricsSurface {
         @Override
         public long channelId() {
             return card.channelId();
+        }
+
+        @Override
+        public long botId() {
+            return card.botId();
         }
 
         @Override

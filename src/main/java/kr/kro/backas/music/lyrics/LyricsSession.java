@@ -50,9 +50,11 @@ public class LyricsSession {
     private static final long POST_EDIT_GAP_MS = Config.get().lyrics().display().postEditGapMs();
     public static final long DEFAULT_OFFSET_MS = 0;
     public static final String AUTO_PENDING_NOTE = "AI 보정 중";
+    static final String AUTO_ICON_NOTE = "AI 보정";
     public static final String PING_PENDING_NOTE = "서버 핑 보정 중";
+    static final String PING_ICON_NOTE = "핑 보정";
     static final String NOTE_SEPARATOR = " | ";
-    public static final String AI_GENERATED_NOTE = "AI 생성 가사 · 정확하지 않을 수 있어요";
+    public static final String AI_GENERATED_NOTE = "AI 생성 가사";
     public static final String TRANSLATING_NOTE = "번역 중...";
     public static final String PRONOUNCING_NOTE = "해석 중";
     public static final String NO_PRONUNCIATION = "-";
@@ -92,7 +94,7 @@ public class LyricsSession {
     private long leadMs;
     private volatile long offsetMs;
     private volatile long autoOffsetMs;
-    private final AutoSyncNote autoSync = new AutoSyncNote();
+    private final AutoSyncNote autoSync;
     private volatile String originalToken;
     private volatile boolean translating;
     private volatile TranslationJobs.Job job;
@@ -121,6 +123,7 @@ public class LyricsSession {
         this.track = track;
         this.lyrics = lyrics;
         this.surface = surface;
+        this.autoSync = new AutoSyncNote(surface.botId());
         this.scheduler = scheduler;
         this.translator = translator == null || !translator.isEnabled() ? null : translator;
         this.sources = new ArrayList<>(lyrics.synced().size());
@@ -211,21 +214,23 @@ public class LyricsSession {
     }
 
     @Nullable
-    static String withPingNote(@Nullable String note, boolean settling) {
+    static String withPingNote(@Nullable String note, boolean settling, long bot) {
         if (!settling) return note;
-        return note == null || note.isBlank() ? PING_PENDING_NOTE : note + NOTE_SEPARATOR + PING_PENDING_NOTE;
+        String ping = NoteIcons.label(bot, NoteIcons.Kind.PING, PING_ICON_NOTE, PING_PENDING_NOTE);
+        if (note == null || note.isBlank()) return ping;
+        return note + (NoteIcons.installed(bot, NoteIcons.Kind.PING) ? NoteIcons.SEPARATOR : NOTE_SEPARATOR) + ping;
     }
 
     @Nullable
     private String stopNote() {
         String sync = autoSync.note(System.currentTimeMillis());
-        return sync == null || AutoSyncNote.POWERED_BY_NOTE.equals(sync) ? baseNote() : sync;
+        return sync == null || AutoSyncNote.isPoweredBy(sync) ? baseNote() : sync;
     }
 
     @Nullable
     private String baseNote() {
         if (convertingPartial) return LyricsConversions.LABEL_RUNNING;
-        if (lyrics.aiGenerated()) return AI_GENERATED_NOTE;
+        if (lyrics.aiGenerated()) return NoteIcons.label(surface.botId(), NoteIcons.Kind.GENERATED, AI_GENERATED_NOTE);
         return lyrics.aiTimed() ? LyricsConversions.LABEL_DONE : null;
     }
 
@@ -504,7 +509,7 @@ public class LyricsSession {
             TestView test = testViewFor(index);
             GapButton gap = gapButton();
             String syncNote = autoNote();
-            String note = withPingNote(syncNote, EditLatency.isSettling(channelId));
+            String note = withPingNote(syncNote, EditLatency.isSettling(channelId), surface.botId());
             boolean sameLine = index == shownIndex;
             boolean sameTranslation = translation == null ? shownTranslation == null : translation.equals(shownTranslation);
             boolean samePronunciation = Objects.equals(pronunciation, shownPronunciation);
@@ -635,8 +640,7 @@ public class LyricsSession {
         }
 
         String block() {
-            if (note != null) return "-# " + clock + "\n-# " + note + status;
-            return "-# " + SLOT_BLANK + (clock.isEmpty() ? "" : "\n-# " + clock) + status;
+            return "-# " + (note == null ? SLOT_BLANK : note) + (clock.isEmpty() ? "" : "\n-# " + clock) + status;
         }
     }
 
