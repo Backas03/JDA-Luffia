@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -135,6 +136,14 @@ class AsrClientTest {
         List<AsrClient.Segment> segments = AsrClient.parseSegments(json);
         assertEquals(List.of(new AsrClient.Segment(1_500, 3_250, "君の声"), new AsrClient.Segment(6_000, 6_000, "夜")), segments);
         assertTrue(AsrClient.parseSegments("{\"text\":\"x\"}").isEmpty());
+    }
+
+    @Test
+    void waitsLongerForLongerAudio() {
+        assertEquals(Duration.ofSeconds(90), AsrClient.timeout(LeadingQuiet.audioMs(new byte[]{1})));
+        assertEquals(Duration.ofSeconds(144), AsrClient.timeout(90_000));
+        assertEquals(Duration.ofSeconds(630), AsrClient.timeout(900_000));
+        assertEquals(20_000, LeadingQuiet.audioMs(LeadingQuietTest.wav(5, 0.1, 15, 0.3)));
     }
 
     @Test

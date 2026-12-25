@@ -56,6 +56,11 @@ final class LeadingQuiet {
         return PcmCapture.toWav(Arrays.copyOfRange(samples, from, samples.length), samples.length - from, rate);
     }
 
+    static long audioMs(byte[] wav) {
+        short[] samples = samples(wav);
+        return samples == null ? 0 : samples.length * 1000L / rate(wav);
+    }
+
     private static int rate(byte[] wav) {
         return ByteBuffer.wrap(wav).order(ByteOrder.LITTLE_ENDIAN).getInt(24);
     }
