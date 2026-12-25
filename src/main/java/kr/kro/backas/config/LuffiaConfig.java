@@ -1,5 +1,9 @@
 package kr.kro.backas.config;
 
+import org.jetbrains.annotations.Nullable;
+
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -15,7 +19,8 @@ public record LuffiaConfig(Bot bot,
                            Listening listening,
                            Scheduler scheduler,
                            Logging logging,
-                           Tts tts) {
+                           Tts tts,
+                           Web web) {
 
     public boolean isServiceGuild(long guildId) {
         List<Long> service = discord.serviceGuilds();
@@ -159,6 +164,20 @@ public record LuffiaConfig(Bot bot,
 
         public boolean cloningEnabled() {
             return enabled() && cloneUrl != null && !cloneUrl.isBlank();
+        }
+    }
+
+    public record Web(boolean enabled, String host, int port, String publicUrl) {
+        @Nullable
+        public String baseUrl() {
+            String url = nullToEmpty(publicUrl);
+            while (url.endsWith("/")) url = url.substring(0, url.length() - 1);
+            if (!url.startsWith("https://") && !url.startsWith("http://")) return null;
+            try {
+                return new URI(url).getHost() == null ? null : url;
+            } catch (URISyntaxException e) {
+                return null;
+            }
         }
     }
 

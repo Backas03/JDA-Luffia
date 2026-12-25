@@ -13,6 +13,7 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ConfigTest {
@@ -42,6 +43,20 @@ class ConfigTest {
         assertTrue(config.llm().endpoints().isEmpty());
         assertEquals("", config.llm().endpointSpec());
         assertEquals(List.of("discord.token"), Config.missingRequired(config));
+    }
+
+    @Test
+    void websiteIsOffByDefaultAndNeedsAPublicAddress() {
+        LuffiaConfig.Web web = Config.load(null).web();
+        assertFalse(web.enabled());
+        assertEquals("127.0.0.1", web.host());
+        assertEquals(8090, web.port());
+        assertNull(web.baseUrl());
+        assertEquals("https://luffia.example", new LuffiaConfig.Web(true, "0.0.0.0", 80, " https://luffia.example// ").baseUrl());
+        assertNull(new LuffiaConfig.Web(true, "0.0.0.0", 80, "luffia.example").baseUrl());
+        assertNull(new LuffiaConfig.Web(true, "0.0.0.0", 80, null).baseUrl());
+        assertNull(new LuffiaConfig.Web(true, "0.0.0.0", 80, "https://luffia example").baseUrl());
+        assertNull(new LuffiaConfig.Web(true, "0.0.0.0", 80, "https://").baseUrl());
     }
 
     @Test

@@ -24,7 +24,7 @@ public class HelpCommand implements CommandSource {
         // * 24시간 서비스시 해당 문구가 사라질 예정입니다.
         EmbedBuilder builder = new EmbedBuilder()
                 .setColor(Color.decode("#75f971"))
-                .setTitle("Luffia 도움말")
+                .setTitle("Luffia 도움말", Main.getLuffia().getSiteUrl())
                 .setDescription("""
                             Java Discord API(JDA) 로 여러 기능을 서비스하는 디스코드 봇 Luffia 입니다.
                             이 봇은 <@397589473531002882> bagkaseu(박카스#9970) 에 의해 제작되었습니다.

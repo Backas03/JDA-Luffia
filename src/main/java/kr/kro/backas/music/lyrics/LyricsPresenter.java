@@ -225,7 +225,7 @@ public final class LyricsPresenter {
                 return;
             }
             if (hasNoLyrics(lyrics)) {
-                if (lyrics != null && lyrics.instrumental()) card.note(NO_LYRICS_NOTE);
+                if (lyrics != null && lyrics.instrumental()) card.noteMissingLyrics(NO_LYRICS_NOTE);
                 else transcribeOnCard(client, track, card, NO_LYRICS_NOTE);
                 prefetchNext(client);
                 return;
@@ -268,7 +268,7 @@ public final class LyricsPresenter {
 
     private static void transcribeOnCard(MusicPlayerClient client, AudioTrack track, TrackCard card, String fallbackNote) {
         if (!LyricsTranscriber.isEnabled() || !client.isCurrentTrack(track)) {
-            card.note(fallbackNote);
+            card.noteMissingLyrics(fallbackNote);
             return;
         }
         card.note(TRANSCRIBING_NOTE);
@@ -278,7 +278,7 @@ public final class LyricsPresenter {
                 presentSynced(client, track, card, result.get());
                 return;
             }
-            card.note(fallbackNote);
+            card.noteMissingLyrics(fallbackNote);
         });
     }
 
@@ -383,9 +383,22 @@ public final class LyricsPresenter {
             this.conversions = conversions;
             this.token = expansions.register(this);
             card.claim(this);
+            card.offerPlainLines(this::sungLines);
             boolean convertible = lyrics.hasPlain() && !lyrics.hasSynced() && !lyrics.aiTimed() && LyricsConverter.isAvailable();
             this.convertToken = convertible ? conversions.register(this) : null;
             this.stored = convertible && AiLyricsStore.defaultStore().getAny(track.getIdentifier()) != null;
+        }
+
+        private List<SungLine> sungLines() {
+            List<String> shown = lines;
+            Map<Integer, String> translated = translations;
+            List<SungLine> sung = new ArrayList<>(shown.size());
+            for (int i = 0; i < shown.size(); i++) {
+                String translation = translated == null ? null : translated.get(i);
+                boolean different = translation != null && !translation.isBlank() && !translation.strip().equals(shown.get(i).strip());
+                sung.add(new SungLine(SungLine.UNTIMED, shown.get(i).strip(), null, different ? translation.strip() : null));
+            }
+            return sung;
         }
 
         @Override

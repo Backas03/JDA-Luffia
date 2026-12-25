@@ -9,20 +9,30 @@ import kr.kro.backas.command.music.HelpSlashCommand;
 import kr.kro.backas.command.music.slash.*;
 import kr.kro.backas.music.CardIcons;
 import kr.kro.backas.music.MusicListener;
+import kr.kro.backas.music.MusicPlayerClient;
 import kr.kro.backas.music.MusicPlayerController;
 import kr.kro.backas.music.source.MusicSourceRegistry;
 import kr.kro.backas.music.tts.TtsMessageListener;
 import kr.kro.backas.config.LuffiaConfig;
+import kr.kro.backas.web.PlayerLiveSource;
+import kr.kro.backas.web.WebServer;
 import net.dv8tion.jda.api.JDA;
 import net.dv8tion.jda.api.entities.Activity;
+import net.dv8tion.jda.api.entities.Member;
+import net.dv8tion.jda.api.interactions.callbacks.IReplyCallback;
+
+import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
+import java.util.Map;
 
 public class Luffia {
 
     private final JDA discordAPI;
     private final CommandManager commandManager;
     private final MusicPlayerController musicPlayerController;
+    @Nullable
+    private final WebServer webServer;
 
     public Luffia(JDA discordAPI) throws IOException, InterruptedException {
         this.discordAPI = discordAPI;
@@ -90,8 +100,42 @@ public class Luffia {
             discordAPI.addEventListener(new TtsMessageListener(this.musicPlayerController));
         }
 
+        this.webServer = startWeb(config.web());
         this.discordAPI.addEventListener(new MusicListener());
         this.discordAPI.getPresence().setActivity(Activity.playing("/도움말 또는 !도움말  명령어로 기능 확인"));
+    }
+
+    @Nullable
+    private WebServer startWeb(@Nullable LuffiaConfig.Web web) {
+        if (web == null || !web.enabled()) return null;
+        String base = web.baseUrl();
+        try {
+            WebServer server = new WebServer(web.host(), web.port(), new PlayerLiveSource(musicPlayerController::getRegisteredClients),
+                    Map.of("base", base == null ? "" : base, "version", BuildInfo.VERSION));
+            LoggerFactory.getLogger(Luffia.class).info("웹 서버 시작: http://{}:{} (공개 주소: {})", web.host(), server.port(), base);
+            if (base == null) {
+                LoggerFactory.getLogger(Luffia.class).warn("config.yaml 의 web.public-url 이 비어 있거나 http(s):// 로 시작하지 않아 조작판에 웹 조작판 버튼을 넣지 않습니다.");
+            }
+            return server;
+        } catch (IOException | RuntimeException e) {
+            LoggerFactory.getLogger(Luffia.class).error("웹 서버를 시작하지 못해 웹사이트 없이 계속합니다 ({}:{})", web.host(), web.port(), e);
+            return null;
+        }
+    }
+
+    @Nullable
+    public String getSiteUrl() {
+        return webServer == null ? null : Config.get().web().baseUrl();
+    }
+
+    @Nullable
+    public String liveUrl(MusicPlayerClient client, Member member, IReplyCallback interaction) {
+        String site = getSiteUrl();
+        return site == null ? null : site + "/live/" + client.livePasses().issue(member.getIdLong(), interaction).token();
+    }
+
+    public void stopWeb() {
+        if (webServer != null) webServer.close();
     }
 
     public JDA getDiscordAPI() {

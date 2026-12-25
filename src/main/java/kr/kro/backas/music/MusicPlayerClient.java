@@ -34,6 +34,7 @@ import net.dv8tion.jda.api.entities.channel.concrete.ThreadChannel;
 import net.dv8tion.jda.api.entities.channel.middleman.AudioChannel;
 import net.dv8tion.jda.api.entities.channel.middleman.GuildMessageChannel;
 import net.dv8tion.jda.api.entities.channel.middleman.MessageChannel;
+import kr.kro.backas.web.LivePasses;
 import org.jetbrains.annotations.Nullable;
 import java.util.concurrent.CompletableFuture;
 import net.dv8tion.jda.api.JDA;
@@ -100,6 +101,7 @@ public class MusicPlayerClient {
     private volatile long connectingChannelId;
     private volatile long listeningChannelId;
     private boolean filterInstalled;
+    private final LivePasses livePasses = new LivePasses();
 
     public MusicPlayerClient(JDA musicBot, Guild guild, AudioPlayerManager sharedAudioPlayerManager, ListeningStore listeningStore,
                              TtsPlayback tts) {
@@ -820,8 +822,13 @@ public class MusicPlayerClient {
         resetSession();
     }
 
+    public LivePasses livePasses() {
+        return livePasses;
+    }
+
     public void resetSession() {
         connectRequestedAt = 0;
+        livePasses.clear();
         tts.clear();
         trackCard = null;
         sessionHomeChannel = null;

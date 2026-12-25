@@ -5,6 +5,7 @@ import com.sedmelluq.discord.lavaplayer.track.AudioTrack;
 import com.sedmelluq.discord.lavaplayer.track.AudioTrackInfo;
 import kr.kro.backas.Main;
 import kr.kro.backas.music.ai.AiAutoplay;
+import kr.kro.backas.music.lyrics.SungLine;
 import kr.kro.backas.music.lyrics.EditRateLimiter;
 import kr.kro.backas.music.lyrics.LyricsFeedback;
 import kr.kro.backas.music.lyrics.TranslationJobs;
@@ -41,6 +42,7 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 
 public final class TrackCard {
 
@@ -70,6 +72,10 @@ public final class TrackCard {
     private volatile long finishedAt;
     @Nullable
     private volatile String lyricsSource;
+    @Nullable
+    private volatile String note;
+    private volatile boolean lyricless;
+    private volatile Supplier<List<SungLine>> plainLines = List::of;
 
     private TrackCard(MusicPlayerClient client, AudioTrack track, long channelId, long botId, @Nullable MessageChannel recordChannel) {
         this.client = client;
@@ -189,6 +195,20 @@ public final class TrackCard {
 
     public void claim(Object owner) {
         this.presenter = owner;
+        this.note = null;
+        this.plainLines = List::of;
+    }
+
+    public void offerPlainLines(Supplier<List<SungLine>> lines) {
+        this.plainLines = lines;
+    }
+
+    public List<SungLine> plainLines() {
+        return plainLines.get();
+    }
+
+    public boolean isLookingForLyrics() {
+        return presenter == null && !lyricless;
     }
 
     public boolean isPresentedBy(Object owner) {
@@ -267,8 +287,19 @@ public final class TrackCard {
         return false;
     }
 
+    @Nullable
+    public String currentNote() {
+        return note;
+    }
+
+    public void noteMissingLyrics(String text) {
+        lyricless = true;
+        note(text);
+    }
+
     public void note(String text) {
         if (closed.get()) return;
+        note = text;
         edit(frame(List.of(TextDisplay.of("-# " + text))), System.currentTimeMillis() + EditRateLimiter.EDIT_DEADLINE_MS)
                 .whenComplete((result, error) -> {
                     if (error != null) LOGGER.debug("failed to note on track card for {}", track.getInfo().title, error);

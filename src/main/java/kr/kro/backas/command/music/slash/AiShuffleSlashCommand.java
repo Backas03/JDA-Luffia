@@ -3,6 +3,7 @@ package kr.kro.backas.command.music.slash;
 import com.sedmelluq.discord.lavaplayer.track.AudioTrack;
 import kr.kro.backas.Main;
 import kr.kro.backas.command.api.SlashCommandSource;
+import kr.kro.backas.music.ControlPanel;
 import kr.kro.backas.music.MusicEmbeds;
 import kr.kro.backas.music.MusicPlayerClient;
 import kr.kro.backas.music.MusicPlayerController;
@@ -32,6 +33,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.function.IntConsumer;
 
 public class AiShuffleSlashCommand implements SlashCommandSource {
     private static final Logger LOGGER = LoggerFactory.getLogger(AiShuffleSlashCommand.class);
@@ -41,6 +43,12 @@ public class AiShuffleSlashCommand implements SlashCommandSource {
     private static final int MAX_REASON_DEPTH = 4;
     private static final int MAX_REASON_LENGTH = 1500;
     private static final Set<MusicPlayerClient> RUNNING = ConcurrentHashMap.newKeySet();
+
+    public record Outcome(boolean done, String message) {
+    }
+
+    private record Arranged(int reordered, int analyzed, int rest, String summary) {
+    }
 
     @Override
     public SlashCommandData buildCommand() {
@@ -88,6 +96,45 @@ public class AiShuffleSlashCommand implements SlashCommandSource {
                 error -> RUNNING.remove(client));
     }
 
+    public static Outcome shuffleNow(MusicPlayerClient client, Member member) {
+        MusicPlayerController controller = Main.getLuffia().getMusicPlayerController();
+        if (!controller.getTranslationClient().isEnabled()) return new Outcome(false, "이 봇에는 AI 서버가 연결되어 있지 않아요");
+        if (client.getTrackQueue().size() < 2) return new Outcome(false, ControlPanel.TOO_FEW_TO_SHUFFLE);
+        String denied = controller.getAiGuard().tryAcquire(member.getIdLong(), member.getGuild().getIdLong(), OwnerUtil.isOwner(member));
+        if (denied != null) return new Outcome(false, denied);
+        if (!RUNNING.add(client)) return new Outcome(false, "이미 AI가 대기열을 섞고 있어요");
+        try {
+            Arranged arranged = arrange(client, controller, done -> {
+            });
+            return new Outcome(true, arranged.reordered() + "곡을 비슷한 곡끼리 이어지게 섞었어요");
+        } catch (IOException | RuntimeException e) {
+            LOGGER.warn("ai shuffle from the web failed", e);
+            return new Outcome(false, "AI 셔플을 하지 못했어요. 잠시 후 다시 눌러 주세요");
+        } finally {
+            RUNNING.remove(client);
+        }
+    }
+
+    private static Arranged arrange(MusicPlayerClient client, MusicPlayerController controller, IntConsumer progress) throws IOException {
+        long startedAt = System.currentTimeMillis();
+        List<AudioTrack> queue = client.getTrackQueue();
+        List<AudioTrack> targets = queue.subList(0, analyzed(queue.size(), controller));
+        Map<AudioTrack, AiTrackTagger.Tag> tags = controller.getAiTrackTagger().tag(targets, progress);
+        LOGGER.info("ai shuffle tagged {} track(s) in {}ms", targets.size(), System.currentTimeMillis() - startedAt);
+        List<AudioTrack> order = AiFlowShuffle.arrange(targets, tags, ThreadLocalRandom.current());
+        List<AudioTrack> rest = new ArrayList<>(queue.subList(targets.size(), queue.size()));
+        Collections.shuffle(rest);
+        List<AudioTrack> full = new ArrayList<>(order);
+        full.addAll(rest);
+        int reordered = client.reorderQueue(full);
+        LOGGER.info("ai shuffle reordered {} track(s) in {}ms", reordered, System.currentTimeMillis() - startedAt);
+        return new Arranged(reordered, targets.size(), rest.size(), AiFlowShuffle.summarize(order, tags));
+    }
+
+    private static int analyzed(int queued, MusicPlayerController controller) {
+        return Math.min(queued, AiGuard.maxShuffleTracks(controller.getTranslationClient().liveGpus().size()));
+    }
+
     private static void reject(IReplyCallback event, Member member, String reason, boolean ephemeral) {
         event.replyComponents(AiCards.error(member, REJECT_TITLE, reason)).useComponentsV2(true).setEphemeral(ephemeral).queue();
     }
@@ -96,27 +143,15 @@ public class AiShuffleSlashCommand implements SlashCommandSource {
         SequentialHookEditor editor = new SequentialHookEditor(hook);
         AiProgressReporter reporter = new AiProgressReporter(editor, controller.getTranslationClient(), controller.getScheduler(),
                 "대기열을 분석하고 있습니다...", (message, compute) -> status(member, message, compute));
-        long startedAt = System.currentTimeMillis();
         try {
-            List<AudioTrack> queue = client.getTrackQueue();
-            List<AudioTrack> targets = queue.subList(0, Math.min(queue.size(),
-                    AiGuard.maxShuffleTracks(controller.getTranslationClient().liveGpus().size())));
-            Map<AudioTrack, AiTrackTagger.Tag> tags = controller.getAiTrackTagger().tag(targets, done ->
-                    reporter.progress("대기열을 분석하고 있습니다", done, targets.size()));
-            LOGGER.info("ai shuffle tagged {} track(s) in {}ms", targets.size(), System.currentTimeMillis() - startedAt);
-            List<AudioTrack> order = AiFlowShuffle.arrange(targets, tags, ThreadLocalRandom.current());
-            List<AudioTrack> rest = new ArrayList<>(queue.subList(targets.size(), queue.size()));
-            Collections.shuffle(rest);
-            List<AudioTrack> full = new ArrayList<>(order);
-            full.addAll(rest);
-            int reordered = client.reorderQueue(full);
-            LOGGER.info("ai shuffle reordered {} track(s) in {}ms", reordered, System.currentTimeMillis() - startedAt);
+            int total = analyzed(client.getTrackQueue().size(), controller);
+            Arranged arranged = arrange(client, controller, done -> reporter.progress("대기열을 분석하고 있습니다", done, total));
             StringBuilder body = new StringBuilder()
-                    .append(reordered).append("곡을 비슷한 곡끼리 이어지도록 섞었습니다.\n")
-                    .append(AiFlowShuffle.summarize(order, tags));
-            if (!rest.isEmpty()) {
-                body.append("\n-# 대기열이 길어 앞 ").append(targets.size()).append("곡만 분석했습니다. 나머지 ")
-                        .append(rest.size()).append("곡은 뒤에 무작위로 둡니다.");
+                    .append(arranged.reordered()).append("곡을 비슷한 곡끼리 이어지도록 섞었습니다.\n")
+                    .append(arranged.summary());
+            if (arranged.rest() > 0) {
+                body.append("\n-# 대기열이 길어 앞 ").append(arranged.analyzed()).append("곡만 분석했습니다. 나머지 ")
+                        .append(arranged.rest()).append("곡은 뒤에 무작위로 둡니다.");
             }
             editor.finish(AiCards.done(member, client, "AI 셔플을 완료했습니다", body.toString(), MusicEmbeds.SUCCESS));
         } catch (IOException e) {
