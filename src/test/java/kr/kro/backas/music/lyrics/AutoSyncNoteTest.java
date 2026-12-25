@@ -22,6 +22,18 @@ class AutoSyncNoteTest {
     }
 
     @Test
+    void syncIsPendingOnlyUntilItFinishes() {
+        AutoSyncNote notes = new AutoSyncNote(7);
+        assertFalse(notes.isPending());
+        notes.start(true);
+        assertTrue(notes.isPending());
+        notes.fellBack();
+        assertTrue(notes.isPending());
+        notes.finish(true);
+        assertFalse(notes.isPending());
+    }
+
+    @Test
     void precisePathRunsThenShowsPoweredByForThreeSecondsThenNothing() {
         AutoSyncNote notes = new AutoSyncNote(7);
         notes.start(true);

@@ -10,6 +10,7 @@ import kr.kro.backas.Main;
 import kr.kro.backas.music.lyrics.sync.LyricsAutoSync;
 import kr.kro.backas.music.lyrics.sync.LyricsConverter;
 import kr.kro.backas.music.lyrics.sync.LyricsTranscriber;
+import kr.kro.backas.music.lyrics.sync.WordTimes;
 import kr.kro.backas.music.TrackCard;
 import kr.kro.backas.util.DiscordSafe;
 import kr.kro.backas.util.DurationUtil;
@@ -87,6 +88,8 @@ public class LyricsSession {
     private final Map<Integer, String> pronunciations = new ConcurrentHashMap<>();
     private final AtomicBoolean pronouncing = new AtomicBoolean(false);
     private volatile boolean pronounced;
+    private Lyrics timedLyrics;
+    private volatile List<List<WordMark>> wordMarks = List.of();
     private final AtomicBoolean comparing = new AtomicBoolean(false);
     private volatile LyricsComparison comparison;
     private volatile String comparisonNote = TEST_PENDING_NOTE;
@@ -250,6 +253,43 @@ public class LyricsSession {
         long shift = (long) ((offsetMs + autoOffsetMs) * speed);
         Long target = LyricsJumps.target(lyrics.synced(), (long) client.getRealPositionMs() + shift, jump);
         return target == null ? null : Math.max(0, target - shift);
+    }
+
+    public long syncShiftMs() {
+        return offsetMs + autoOffsetMs;
+    }
+
+    public List<SungLine> sungLines() {
+        if (pronounceable && pronouncing.compareAndSet(false, true)) TranslationJobs.EXECUTOR.execute(this::pronounceAll);
+        List<LyricLine> lines = lyrics.synced();
+        List<List<WordMark>> marks = wordMarksOf(lyrics);
+        List<SungLine> sung = new ArrayList<>(lines.size());
+        for (int i = 0; i < lines.size(); i++) {
+            String text = lines.get(i).text().strip();
+            String translation = translatable ? translations.get(i) : null;
+            boolean translated = translation != null && !translation.isBlank() && !translation.strip().equals(text);
+            List<WordMark> words = i < marks.size() && !marks.get(i).isEmpty() ? marks.get(i) : null;
+            sung.add(new SungLine(lines.get(i).timeMs(), text, pronunciations.get(i), translated ? translation.strip() : null, words));
+        }
+        return sung;
+    }
+
+    private synchronized List<List<WordMark>> wordMarksOf(Lyrics current) {
+        if (convertingPartial || autoSync.isPending()) return List.of();
+        if (timedLyrics != current) {
+            timedLyrics = current;
+            wordMarks = List.of();
+            WordTimes.of(client, track, current.synced()).thenAccept(marks -> keepWordMarks(current, marks));
+        }
+        return wordMarks;
+    }
+
+    private synchronized void keepWordMarks(Lyrics timed, List<List<WordMark>> marks) {
+        if (timedLyrics == timed) wordMarks = marks;
+    }
+
+    public boolean isAiGenerated() {
+        return lyrics.aiGenerated();
     }
 
     public AudioTrack getTrack() {

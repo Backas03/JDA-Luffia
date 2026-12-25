@@ -33,6 +33,10 @@ final class AutoSyncNote {
         shownAt = 0;
     }
 
+    synchronized boolean isPending() {
+        return stage == Stage.LEGACY || stage == Stage.PRECISE;
+    }
+
     synchronized Stage stage(long now) {
         if (stage == Stage.POWERED_BY && shownAt != 0 && now - shownAt >= POWERED_BY_MS) {
             stage = Stage.IDLE;

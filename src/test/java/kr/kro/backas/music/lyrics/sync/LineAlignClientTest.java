@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -52,6 +53,71 @@ class LineAlignClientTest {
         assertEquals("kana", kana.targets());
         assertEquals("ja", kana.language());
         assertNull(kana.phoneErrorRate());
+    }
+
+    @Test
+    void failedWordRequestsDoNotStopTheUsualAlignment() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            exchange.getRequestBody().readAllBytes();
+            exchange.sendResponseHeaders(503, -1);
+            exchange.close();
+        });
+        server.start();
+        try {
+            LineAlignClient client = new LineAlignClient("http://127.0.0.1:" + server.getAddress().getPort(), 5);
+            assertTrue(client.mayAnswerWords());
+            assertThrows(AlignerUnreachableException.class, () -> client.alignWords(new byte[44], List.of("a")));
+            assertTrue(client.isAvailable());
+            assertFalse(client.mayAnswerWords());
+            assertThrows(AlignerUnreachableException.class, () -> client.align(new byte[44], List.of("a")));
+            assertFalse(client.isAvailable());
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void theUsualAlignmentWaitsLongerWhileAWordRequestIsRunning() throws Exception {
+        LineAlignClient[] client = new LineAlignClient[1];
+        Duration[] during = new Duration[1];
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            exchange.getRequestBody().readAllBytes();
+            during[0] = client[0].limit(false);
+            exchange.sendResponseHeaders(400, -1);
+            exchange.close();
+        });
+        server.start();
+        try {
+            client[0] = new LineAlignClient("http://127.0.0.1:" + server.getAddress().getPort(), 5);
+            assertEquals(Duration.ofSeconds(5), client[0].limit(false));
+            assertThrows(IOException.class, () -> client[0].alignWords(new byte[44], List.of("a")));
+            assertEquals(LineAlignClient.WORDS_TIMEOUT.plusSeconds(5), during[0]);
+            assertEquals(Duration.ofSeconds(5), client[0].limit(false));
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void aSongWithoutWordsDiffersFromAServerWithoutWordTimes() throws Exception {
+        LineAlignClient.Answer silent = LineAlignClient.parse("{\"lines\":[{\"onset\":1.0,\"confidence\":0.5,\"words\":[]}]}", 1);
+        assertTrue(silent.reportsWords());
+        assertFalse(silent.hasWords());
+        assertFalse(LineAlignClient.parse("{\"lines\":[{\"onset\":1.0,\"confidence\":0.5}]}", 1).reportsWords());
+    }
+
+    @Test
+    void readsWordTimesWhenTheServerSendsThem() throws Exception {
+        LineAlignClient.Answer answer = LineAlignClient.parse("{\"lines\":[{\"onset\":1.0,\"confidence\":0.5,\"words\":["
+                + "{\"text\":\"The \",\"onset\":1.0,\"end\":1.25},{\"text\":\"night\",\"onset\":null,\"end\":null}]},"
+                + "{\"onset\":null,\"confidence\":0.0,\"words\":[]}]}", 2);
+        assertTrue(answer.hasWords());
+        assertEquals(List.of(new LineAlignClient.WordResult("The ", 1_000L, 1_250L), new LineAlignClient.WordResult("night", null, null)),
+                answer.lines().get(0).words());
+        assertTrue(answer.lines().get(1).words().isEmpty());
+        assertFalse(LineAlignClient.parse("{\"lines\":[{\"onset\":1.0,\"confidence\":0.5}]}", 1).hasWords());
     }
 
     @Test
@@ -111,7 +177,7 @@ class LineAlignClientTest {
     void collapsesEveryLineBreakPythonWouldSplitOn() throws Exception {
         String breaks = "a" + (char) 0x2028 + "b" + (char) 0x0085 + "c" + (char) 0x000B + (char) 0x000C + "d"
                 + (char) 0x001C + (char) 0x001D + (char) 0x001E + "e" + (char) 0x2029 + "f\r\ng";
-        String text = new String(LineAlignClient.multipart("xyz", new byte[]{1}, List.of(breaks, "next")), StandardCharsets.UTF_8);
+        String text = new String(LineAlignClient.multipart("xyz", new byte[]{1}, List.of(breaks, "next"), false), StandardCharsets.UTF_8);
         assertTrue(text.contains("\r\n\r\na b c d e f g\nnext\r\n"));
     }
 
@@ -127,7 +193,7 @@ class LineAlignClientTest {
 
     @Test
     void sendsTheLinesAsUtf8TextJoinedByNewlines() throws Exception {
-        String text = new String(LineAlignClient.multipart("xyz", new byte[]{1}, List.of("夜に駆ける", "", "沈むように\n溶けてゆくように")),
+        String text = new String(LineAlignClient.multipart("xyz", new byte[]{1}, List.of("夜に駆ける", "", "沈むように\n溶けてゆくように"), false),
                 StandardCharsets.UTF_8);
         assertTrue(text.contains("name=\"response_format\"\r\n\r\njson\r\n"));
         assertTrue(text.contains("name=\"lyrics\"\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n夜に駆ける\n\n沈むように 溶けてゆくように\r\n"));
