@@ -1,0 +1,103 @@
+.lyrics {
+  position: relative;
+  container-type: size;
+  min-height: 0;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(transparent, #000 14%, #000 84%, transparent);
+  mask-image: linear-gradient(transparent, #000 14%, #000 84%, transparent);
+}
+
+.lines { position: absolute; inset: 0 0 auto; }
+
+.line {
+  --now: clamp(1.625rem, min(7.7cqi, 190cqi / var(--length, 12)), 4.25rem);
+  --near: clamp(1.1875rem, min(4.4cqi, 230cqi / var(--length, 12)), 2.125rem);
+  padding-block: 1rem;
+  color: var(--dim);
+  font-size: var(--near);
+  font-weight: 700;
+  line-height: 1.35;
+  letter-spacing: -.01em;
+  transform-origin: 0 50%;
+}
+
+.line[data-when="now"] {
+  padding-block: 1.75rem 2rem;
+  color: var(--text);
+  font-size: var(--now);
+  line-height: 1.25;
+  letter-spacing: -.02em;
+}
+
+.pick {
+  display: block;
+  width: 100%;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: start;
+  text-wrap: balance;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.pick:disabled { opacity: 1; }
+
+.original, .pronunciation, .translation { display: block; }
+
+.pronunciation, .translation {
+  font-size: max(1rem, .44em);
+  line-height: 1.5;
+  letter-spacing: 0;
+}
+
+.pronunciation { margin-top: .5em; }
+.translation { color: var(--muted); font-weight: 400; }
+.original + .translation { margin-top: .5em; }
+
+.line:not([data-when="now"]) :is(.pronunciation, .translation) { display: none; }
+
+.line[data-when="now"] .piece {
+  background: linear-gradient(var(--accent), var(--accent)) no-repeat 0 0 / var(--sung, 0%) 100% var(--text);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.line[data-when="now"] :is(.pronunciation, .translation) { animation: arrive .5s var(--ease) backwards; }
+
+.gap { display: none; font-variant-numeric: tabular-nums; }
+.gap[data-when="now"] { display: block; color: var(--muted); font-size: var(--near); }
+
+.hide-pronunciation .pronunciation,
+.hide-translation .translation { display: none; }
+
+@media (hover: hover) {
+  .line:not([data-when="now"]) .pick:enabled:hover { color: var(--muted); }
+}
+
+.lyrics.whole { overflow-y: auto; overscroll-behavior: contain; padding-block: 1rem 3rem; -webkit-mask-image: none; mask-image: none; }
+.whole .lines { position: static; transform: none !important; }
+.whole .line, .whole .line[data-when="now"] {
+  padding-block: .625rem;
+  color: var(--muted);
+  font-size: clamp(1.125rem, 3cqi, 1.375rem);
+  line-height: 1.4;
+  letter-spacing: 0;
+}
+.whole .line[data-when="now"] { color: var(--text); }
+.whole .line :is(.pronunciation, .translation) { display: block; margin-top: 0; color: var(--muted); font-size: .9375rem; font-weight: 400; animation: none; }
+.whole .gap, .whole .gap[data-when="now"] { display: none; }
+.hide-pronunciation .whole .line .pronunciation,
+.hide-translation .whole .line .translation { display: none; }
+
+@keyframes arrive {
+  from { opacity: 0; filter: blur(5px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .line[data-when="now"] :is(.pronunciation, .translation) { animation: none; }
+}
+
+@media (forced-colors: active) {
+  .line[data-when="now"] .piece { background: none; color: CanvasText; }
+}

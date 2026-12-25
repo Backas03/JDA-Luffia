@@ -142,3 +142,9 @@ tts:
   store: data/tts-channels.json
   clone-url: ""
   voices-dir: data/tts-voices
+
+web:
+  enabled: false
+  host: 127.0.0.1
+  port: 8090
+  public-url: ""

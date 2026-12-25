@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Luffia 웹 조작판</title>
+  <meta name="robots" content="noindex">
+  <meta name="theme-color" content="#301d21">
+  <meta property="og:site_name" content="Luffia">
+  <meta property="og:title" content="Luffia 웹 조작판">
+  <meta property="og:description" content="지금 통화방에서 나오는 노래의 가사를 보고, 바로 조작해요.">
+  <link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/assets/fonts.css">
+  <link rel="stylesheet" href="/assets/theme.css">
+  <link rel="stylesheet" href="/assets/lyrics.css">
+  <link rel="stylesheet" href="/assets/live.css">
+  <script type="module" src="/assets/live.js"></script>
+</head>
+<body data-view="alone">
+  <svg class="sprite" aria-hidden="true">
+    <symbol id="previous" viewBox="0 0 24 24"><path d="M18 6v12L9 12zM6 6v12"/></symbol>
+    <symbol id="next" viewBox="0 0 24 24"><path d="M6 6v12l9-6zM18 6v12"/></symbol>
+    <symbol id="play" viewBox="0 0 24 24"><path d="M8.500 5.500v13L18.500 12z"/></symbol>
+    <symbol id="pause" viewBox="0 0 24 24"><path d="M9 6v12M15 6v12"/></symbol>
+    <symbol id="back" viewBox="0 0 24 24"><path d="M4 5v5h5M4.600 10A8 8 0 1 1 4 13"/></symbol>
+    <symbol id="forward" viewBox="0 0 24 24"><path d="M20 5v5h-5M19.400 10A8 8 0 1 0 20 13"/></symbol>
+    <symbol id="shuffle" viewBox="0 0 24 24"><path d="M4 7h3c5 0 5 10 10 10h3M4 17h3c1.700 0 2.800-1.100 3.700-2.600M13.500 9.400C14.300 8 15.300 7 17 7h3M17.500 4.500 20 7l-2.500 2.500M17.500 14.500 20 17l-2.500 2.500"/></symbol>
+    <symbol id="repeat" viewBox="0 0 24 24"><path d="M5 11V9a3 3 0 0 1 3-3h11M16 3l3 3-3 3M19 13v2a3 3 0 0 1-3 3H5M8 21l-3-3 3-3"/></symbol>
+    <symbol id="volume" viewBox="0 0 24 24"><path d="M4 9.500v5h3.500L12 18.500v-13L7.500 9.500zM15.500 9.500a4 4 0 0 1 0 5M18 7a7.500 7.500 0 0 1 0 10"/></symbol>
+    <symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="M6.500 6.500l11 11M17.500 6.500l-11 11"/></symbol>
+    <symbol id="jump" viewBox="0 0 24 24"><path d="M5 6l7 6-7 6M12 6l7 6-7 6"/></symbol>
+    <symbol id="up" viewBox="0 0 24 24"><path d="M6 14.500 12 8.500l6 6"/></symbol>
+    <symbol id="down" viewBox="0 0 24 24"><path d="m6 9.500 6 6 6-6"/></symbol>
+    <symbol id="queue-icon" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h9"/></symbol>
+    <symbol id="tuning-icon" viewBox="0 0 24 24"><path d="M4 8h8M18 8h2M4 16h2M12 16h8M15 5.500v5M9 13.500v5"/></symbol>
+  </svg>
+
+  <aside class="side">
+    <section class="track" aria-label="지금 나오는 노래">
+      <div class="art"><img data-art alt="" hidden></div>
+      <div class="names">
+        <h1 data-title></h1>
+        <p data-author></p>
+        <p data-credit></p>
+      </div>
+    </section>
+    <section class="queue sheet" id="queue" tabindex="-1" aria-label="다음 곡">
+      <div class="heading">
+        <h2>다음 곡 <span data-queued></span></h2>
+        <button type="button" class="text-button" data-open-search aria-expanded="false" aria-controls="search"><svg class="icon"><use href="#plus"/></svg><span>곡 추가</span></button>
+      </div>
+      <form class="search" id="search" hidden>
+        <input type="search" name="query" aria-label="곡 제목이나 링크" placeholder="곡 제목이나 링크" maxlength="300" autocomplete="off" enterkeyhint="search">
+        <button type="submit" class="solid">찾기</button>
+      </form>
+      <ol class="tracks" data-found hidden></ol>
+      <ol class="tracks" data-queue></ol>
+      <p class="quiet" data-queue-note></p>
+    </section>
+  </aside>
+
+  <main class="stage">
+    <header class="top">
+      <a class="brand" href="/">Luffia</a>
+      <p class="place" role="status" data-place></p>
+      <button type="button" data-fullscreen>전체 화면</button>
+      <button type="button" data-leave>내보내기</button>
+    </header>
+    <div class="center">
+      <div id="lyrics" role="region" aria-label="가사"></div>
+      <div class="message">
+        <h2 data-heading>연결하는 중이에요</h2>
+        <p data-detail></p>
+      </div>
+    </div>
+    <nav class="line-keys" aria-label="가사 이동">
+      <button type="button" class="text-button" data-act="previous-line"><svg class="icon"><use href="#up"/></svg>이전 줄</button>
+      <button type="button" class="text-button" data-act="next-line"><svg class="icon"><use href="#down"/></svg>다음 줄</button>
+      <button type="button" class="text-button" data-act="interlude"><svg class="icon"><use href="#jump"/></svg>간주 점프</button>
+      <button type="button" class="text-button whole-key" data-whole aria-pressed="false">전체 가사</button>
+    </nav>
+    <p class="notice" role="status" data-notice></p>
+  </main>
+
+  <aside class="tuning sheet" id="tuning" tabindex="-1" aria-label="소리와 가사 설정">
+    <section>
+      <h2 id="speed-name">속도</h2>
+      <div class="choices choices-six" role="group" aria-labelledby="speed-name" data-speeds></div>
+    </section>
+    <section>
+      <h2 id="equalizer-name">이퀄라이저</h2>
+      <div class="select"><select aria-labelledby="equalizer-name" data-equalizer></select><svg class="icon"><use href="#down"/></svg></div>
+    </section>
+    <section>
+      <h2 id="karaoke-name">노래방</h2>
+      <div class="choices" role="group" aria-labelledby="karaoke-name" data-karaoke></div>
+    </section>
+    <section>
+      <h2 id="sync-name">가사 싱크</h2>
+      <div class="stepper" role="group" aria-labelledby="sync-name">
+        <button type="button" class="soft" data-act="lyrics-later">늦게</button>
+        <output data-offset>0초</output>
+        <button type="button" class="soft" data-act="lyrics-earlier">빠르게</button>
+      </div>
+    </section>
+    <section>
+      <h2>가사 표시</h2>
+      <button type="button" class="switch" role="switch" aria-checked="true" data-layer="pronunciation">한글 발음<i></i></button>
+      <button type="button" class="switch" role="switch" aria-checked="true" data-layer="translation">한국어 번역<i></i></button>
+    </section>
+    <section>
+      <h2>대기열</h2>
+      <button type="button" class="switch" role="switch" aria-checked="false" data-act="autoplay" data-autoplay>비슷한 곡 이어 틀기<i></i></button>
+    </section>
+  </aside>
+
+  <footer class="bar">
+    <div class="order">
+      <button type="button" class="text-button" data-act="shuffle"><svg class="icon"><use href="#shuffle"/></svg>셔플</button>
+      <button type="button" class="text-button" data-act="ai-shuffle">AI 셔플</button>
+      <button type="button" class="text-button" data-repeat><svg class="icon"><use href="#repeat"/></svg><span>반복 안 함</span></button>
+    </div>
+    <div class="transport">
+      <div class="keys">
+        <button type="button" data-act="back" aria-label="10초 뒤로"><svg class="icon"><use href="#back"/></svg></button>
+        <button type="button" data-act="previous" aria-label="이전 곡"><svg class="icon"><use href="#previous"/></svg></button>
+        <button type="button" class="play" data-act="toggle" aria-label="일시정지"><svg class="icon"><use href="#pause"/></svg></button>
+        <button type="button" data-act="next" aria-label="다음 곡"><svg class="icon"><use href="#next"/></svg></button>
+        <button type="button" data-act="forward" aria-label="10초 앞으로"><svg class="icon"><use href="#forward"/></svg></button>
+      </div>
+      <div class="timeline">
+        <span data-position>0:00</span>
+        <input type="range" min="0" max="1" value="0" step="1000" aria-label="재생 위치" data-seek>
+        <span data-length></span>
+      </div>
+    </div>
+    <div class="volume">
+      <svg class="icon"><use href="#volume"/></svg>
+      <input type="range" min="0" max="200" value="100" step="1" aria-label="볼륨" data-volume>
+      <output data-volume-value>100</output>
+    </div>
+    <div class="sheet-keys">
+      <button type="button" class="text-button" data-sheet-key="queue" aria-expanded="false" aria-controls="queue"><svg class="icon"><use href="#queue-icon"/></svg>다음 곡</button>
+      <button type="button" class="text-button" data-sheet-key="tuning" aria-expanded="false" aria-controls="tuning"><svg class="icon"><use href="#tuning-icon"/></svg>소리와 가사</button>
+    </div>
+  </footer>
+  <noscript>이 화면은 자바스크립트를 켜야 볼 수 있어요.</noscript>
+</body>
+</html>

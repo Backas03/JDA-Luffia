@@ -76,10 +76,11 @@ public class ControlPanel extends ListenerAdapter {
     static final String AUTOPLAY = "auto";
     static final String ADD = "add";
     static final String LEAVE = "leave";
-    static final long JUMP_MS = 10_000;
-    static final long LYRICS_STEP_MS = 500;
+    public static final long JUMP_MS = 10_000;
+    public static final long LYRICS_STEP_MS = 500;
     static final int VOLUME_STEP = 10;
-    static final double[] SPEEDS = {0.5, 0.75, 1.0, 1.25, 1.5, 2.0};
+    public static final String TOO_FEW_TO_SHUFFLE = "셔플하려면 대기열에 2곡 이상 있어야 해요";
+    public static final double[] SPEEDS = {0.5, 0.75, 1.0, 1.25, 1.5, 2.0};
     private static final int MAX_TITLE_LENGTH = 80;
     private static final DecimalFormat DECIMAL = new DecimalFormat("0.##");
 
@@ -110,7 +111,13 @@ public class ControlPanel extends ListenerAdapter {
         return parts.length == 3 ? parts : null;
     }
 
-    public static Container build(MusicPlayerClient client, @Nullable String notice) {
+    @Nullable
+    private static String liveUrl(MusicPlayerClient client, GenericComponentInteractionCreateEvent event) {
+        Member member = event.getMember();
+        return member == null ? null : Main.getLuffia().liveUrl(client, member, event);
+    }
+
+    public static Container build(MusicPlayerClient client, @Nullable String notice, @Nullable String liveUrl) {
         String key = keyOf(client);
         AudioTrack track = client.getCurrentPlaying();
         List<ContainerChildComponent> children = new ArrayList<>();
@@ -138,12 +145,7 @@ public class ControlPanel extends ListenerAdapter {
         children.add(ActionRow.of(effectsMenu(key)));
 
         children.add(TextDisplay.of("-# 가사 · 싱크 " + signedSeconds(lyricsOffset(client))));
-        children.add(ActionRow.of(
-                (client.isShowingPronunciation() ? Button.success(id(PRONUNCIATION, key), "가사발음") : Button.secondary(id(PRONUNCIATION, key), "가사발음"))
-                        .withEmoji(CardIcons.of(CardIcons.Glyph.LYRICS)),
-                Button.secondary(id(FULL_LYRICS, key), "전체 가사").withEmoji(CardIcons.of(CardIcons.Glyph.DOCUMENT)),
-                Button.secondary(id(LYRICS_LATER, key), "« 가사 늦게"),
-                Button.secondary(id(LYRICS_EARLIER, key), "가사 빠르게 »")));
+        children.add(ActionRow.of(lyricsButtons(client.isShowingPronunciation(), key)));
 
         children.add(TextDisplay.of("-# 대기열 · " + client.getTrackQueue().size() + "곡"));
         AiAutoplay autoplay = client.getAutoplay();
@@ -157,11 +159,27 @@ public class ControlPanel extends ListenerAdapter {
                         .withEmoji(CardIcons.of(CardIcons.Glyph.SPARKLE))));
 
         children.add(Separator.createDivider(Separator.Spacing.SMALL));
-        children.add(ActionRow.of(
-                Button.secondary(id(ADD, key), "곡 추가").withEmoji(CardIcons.of(CardIcons.Glyph.PLUS)),
-                Button.danger(id(LEAVE, key), "내보내기").withEmoji(CardIcons.of(CardIcons.Glyph.EXIT))));
+        children.add(ActionRow.of(closingButtons(key, track == null ? null : liveUrl)));
         Container container = Container.of(children);
         return track == null ? container : container.withAccentColor(ArtworkColors.of(MusicEmbeds.thumbnailOf(track)));
+    }
+
+    static List<Button> closingButtons(String key, @Nullable String liveUrl) {
+        List<Button> buttons = new ArrayList<>();
+        buttons.add(Button.secondary(id(ADD, key), "곡 추가").withEmoji(CardIcons.of(CardIcons.Glyph.PLUS)));
+        if (liveUrl != null) buttons.add(Button.link(liveUrl, "웹 조작판"));
+        buttons.add(Button.danger(id(LEAVE, key), "내보내기").withEmoji(CardIcons.of(CardIcons.Glyph.EXIT)));
+        return buttons;
+    }
+
+    static List<Button> lyricsButtons(boolean pronouncing, String key) {
+        List<Button> buttons = new ArrayList<>();
+        buttons.add((pronouncing ? Button.success(id(PRONUNCIATION, key), "가사발음") : Button.secondary(id(PRONUNCIATION, key), "가사발음"))
+                .withEmoji(CardIcons.of(CardIcons.Glyph.LYRICS)));
+        buttons.add(Button.secondary(id(FULL_LYRICS, key), "전체 가사").withEmoji(CardIcons.of(CardIcons.Glyph.DOCUMENT)));
+        buttons.add(Button.secondary(id(LYRICS_LATER, key), "« 가사 늦게"));
+        buttons.add(Button.secondary(id(LYRICS_EARLIER, key), "가사 빠르게 »"));
+        return buttons;
     }
 
     private static String header(MusicPlayerClient client, @Nullable AudioTrack track, @Nullable String notice) {
@@ -229,7 +247,7 @@ public class ControlPanel extends ListenerAdapter {
         MusicPlayerClient client = authorized(event, parts[1], parts[2]);
         if (client == null) return;
         if (OPEN.equals(parts[0])) {
-            event.replyComponents(build(client, null)).setEphemeral(true).useComponentsV2(true)
+            event.replyComponents(build(client, null, liveUrl(client, event))).setEphemeral(true).useComponentsV2(true)
                     .queue(null, e -> LOGGER.debug("failed to open the control panel", e));
             return;
         }
@@ -298,7 +316,7 @@ public class ControlPanel extends ListenerAdapter {
     }
 
     private static void refresh(GenericComponentInteractionCreateEvent event, MusicPlayerClient client, @Nullable String notice) {
-        event.editComponents(build(client, notice)).useComponentsV2(true)
+        event.editComponents(build(client, notice, liveUrl(client, event))).useComponentsV2(true)
                 .queue(null, e -> LOGGER.debug("failed to refresh the control panel", e));
     }
 
@@ -348,7 +366,7 @@ public class ControlPanel extends ListenerAdapter {
                 return null;
             case SHUFFLE:
                 int shuffled = client.shuffleQueue();
-                return shuffled < 2 ? "셔플하려면 대기열에 2곡 이상 있어야 해요" : "대기열 " + shuffled + "곡을 셔플했어요";
+                return shuffled < 2 ? TOO_FEW_TO_SHUFFLE : "대기열 " + shuffled + "곡을 셔플했어요";
             case AI_SHUFFLE:
                 new AiShuffleSlashCommand().shuffle(event, member);
                 return null;
@@ -374,7 +392,7 @@ public class ControlPanel extends ListenerAdapter {
         }
     }
 
-    private static String jump(MusicPlayerClient client, LyricsJumps.Jump jump, String nothing) {
+    public static String jump(MusicPlayerClient client, LyricsJumps.Jump jump, String nothing) {
         LyricsSession session = currentSession(client);
         if (session == null) return "이 곡은 가사 타이밍이 없어 쓸 수 없어요";
         Long target = session.seekTarget(jump);
@@ -392,7 +410,7 @@ public class ControlPanel extends ListenerAdapter {
         return "";
     }
 
-    private static String shiftLyrics(MusicPlayerClient client, long deltaMs) {
+    public static String shiftLyrics(MusicPlayerClient client, long deltaMs) {
         long offset = lyricsOffset(client) + deltaMs;
         LyricsSession session = currentSession(client);
         if (session != null) session.setOffsetMs(offset);
@@ -409,7 +427,7 @@ public class ControlPanel extends ListenerAdapter {
     }
 
     @Nullable
-    static String applyEffect(MusicPlayerClient client, String value) {
+    public static String applyEffect(MusicPlayerClient client, String value) {
         String[] parts = value.split(":", 2);
         if (parts.length != 2) return null;
         try {

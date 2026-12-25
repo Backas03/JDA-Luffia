@@ -47,6 +47,7 @@ application {
 
 tasks.test {
     useJUnitPlatform()
+    systemProperty("jdk.httpserver.maxConnections", "64")
 }
 
 tasks.processResources {

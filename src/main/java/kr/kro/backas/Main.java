@@ -75,6 +75,11 @@ public class Main {
             Luffia current = luffia;
             if (current == null) return;
             try {
+                current.stopWeb();
+            } catch (RuntimeException e) {
+                LOGGER.warn("웹 서버를 닫지 못했습니다", e);
+            }
+            try {
                 current.getMusicPlayerController().shutdownGracefully();
             } catch (RuntimeException e) {
                 LOGGER.warn("music controller shutdown failed", e);

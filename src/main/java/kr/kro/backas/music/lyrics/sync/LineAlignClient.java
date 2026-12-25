@@ -24,19 +24,38 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
 
 public class LineAlignClient {
 
-    public record LineResult(@Nullable Long onsetMs, double confidence) {
+    public record WordResult(String text, @Nullable Long onsetMs, @Nullable Long endMs) {
     }
 
-    public record Answer(List<LineResult> lines, @Nullable String targets, @Nullable String language, @Nullable Double phoneErrorRate) {
+    public record LineResult(@Nullable Long onsetMs, double confidence, List<WordResult> words) {
+
+        public LineResult(@Nullable Long onsetMs, double confidence) {
+            this(onsetMs, confidence, List.of());
+        }
+    }
+
+    public record Answer(List<LineResult> lines, @Nullable String targets, @Nullable String language, @Nullable Double phoneErrorRate,
+                         boolean reportsWords) {
+
+        public Answer(List<LineResult> lines, @Nullable String targets, @Nullable String language, @Nullable Double phoneErrorRate) {
+            this(lines, targets, language, phoneErrorRate, false);
+        }
+
+        public boolean hasWords() {
+            return lines.stream().anyMatch(line -> !line.words().isEmpty());
+        }
     }
 
     private static final Logger LOGGER = LoggerFactory.getLogger(LineAlignClient.class);
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(3);
     static final int DEFAULT_TIMEOUT_SECONDS = 60;
+    static final long WORDLESS_RETRY_MS = 3_600_000;
+    static final Duration WORDS_TIMEOUT = Duration.ofSeconds(180);
     private static final String LINE_BREAKS = "[\\r\\n\\u000B\\u000C\\u001C\\u001D\\u001E\\u0085\\u2028\\u2029]+";
 
     @Nullable
@@ -44,6 +63,9 @@ public class LineAlignClient {
     private final Duration timeout;
     private volatile long failedAt;
     private volatile long succeededAt;
+    private volatile long wordlessAt;
+    private volatile long wordsFailedAt;
+    private final AtomicInteger wordRequests = new AtomicInteger();
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(CONNECT_TIMEOUT).build();
 
     public LineAlignClient(@Nullable String url, int timeoutSeconds) {
@@ -93,24 +115,45 @@ public class LineAlignClient {
         return alignDetailed(wav, lines).lines();
     }
 
+    public boolean mayAnswerWords() {
+        long now = System.currentTimeMillis();
+        return now - wordlessAt >= WORDLESS_RETRY_MS && now - wordsFailedAt >= AsrClient.RETRY_FAILED_MS;
+    }
+
+    public Answer alignWords(byte[] wav, List<String> lines) throws IOException {
+        wordRequests.incrementAndGet();
+        try {
+            Answer answer = request(wav, lines, true);
+            wordlessAt = answer.reportsWords() ? 0 : System.currentTimeMillis();
+            return answer;
+        } finally {
+            wordRequests.decrementAndGet();
+        }
+    }
+
     public Answer alignDetailed(byte[] wav, List<String> lines) throws IOException {
+        return request(wav, lines, false);
+    }
+
+    private Answer request(byte[] wav, List<String> lines, boolean words) throws IOException {
         if (url == null) throw new IOException("no line aligner configured");
+        Duration limit = limit(words);
         String boundary = "luffia-" + UUID.randomUUID();
         HttpRequest request = HttpRequest.newBuilder(URI.create(url))
-                .timeout(timeout)
+                .timeout(limit)
                 .header("Content-Type", "multipart/form-data; boundary=" + boundary)
-                .POST(HttpRequest.BodyPublishers.ofByteArray(multipart(boundary, wav, lines)))
+                .POST(HttpRequest.BodyPublishers.ofByteArray(multipart(boundary, wav, lines, words)))
                 .build();
         CompletableFuture<HttpResponse<String>> pending = http.sendAsync(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
         HttpResponse<String> response;
         try {
-            response = pending.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
+            response = pending.get(limit.toMillis(), TimeUnit.MILLISECONDS);
         } catch (TimeoutException e) {
             pending.cancel(true);
-            failedAt = System.currentTimeMillis();
-            throw new AlignerUnreachableException("line aligner gave no full response within " + timeout.toSeconds() + "s", e);
+            failed(words);
+            throw new AlignerUnreachableException("line aligner gave no full response within " + limit.toSeconds() + "s", e);
         } catch (ExecutionException e) {
-            failedAt = System.currentTimeMillis();
+            failed(words);
             Throwable cause = e.getCause();
             if (cause instanceof Error error) throw error;
             throw new AlignerUnreachableException("line aligner request failed: " + cause, cause);
@@ -123,7 +166,7 @@ public class LineAlignClient {
         if (status != 200) {
             String message = "line aligner " + status + ": " + errorMessage(response.body());
             if (status < 500) throw new IOException(message);
-            failedAt = System.currentTimeMillis();
+            failed(words);
             throw new AlignerUnreachableException(message);
         }
         Answer answer = parse(response.body(), lines.size());
@@ -132,7 +175,17 @@ public class LineAlignClient {
         return answer;
     }
 
-    static byte[] multipart(String boundary, byte[] wav, List<String> lines) throws IOException {
+    Duration limit(boolean words) {
+        if (words) return timeout.compareTo(WORDS_TIMEOUT) < 0 ? WORDS_TIMEOUT : timeout;
+        return wordRequests.get() > 0 ? timeout.plus(WORDS_TIMEOUT) : timeout;
+    }
+
+    private void failed(boolean words) {
+        if (words) wordsFailedAt = System.currentTimeMillis();
+        else failedAt = System.currentTimeMillis();
+    }
+
+    static byte[] multipart(String boundary, byte[] wav, List<String> lines, boolean words) throws IOException {
         ByteArrayOutputStream out = new ByteArrayOutputStream(wav.length + 1024);
         out.write(("--" + boundary + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"audio.wav\"\r\n"
                 + "Content-Type: audio/wav\r\n\r\n").getBytes(StandardCharsets.UTF_8));
@@ -140,6 +193,11 @@ public class LineAlignClient {
         out.write("\r\n".getBytes(StandardCharsets.UTF_8));
         out.write(("--" + boundary + "\r\nContent-Disposition: form-data; name=\"response_format\"\r\n\r\njson\r\n")
                 .getBytes(StandardCharsets.UTF_8));
+        if (words) {
+            out.write(("--" + boundary + "\r\nContent-Disposition: form-data; name=\"words\"\r\n\r\ntrue\r\n"
+                    + "--" + boundary + "\r\nContent-Disposition: form-data; name=\"timing\"\r\n\r\nvoice\r\n")
+                    .getBytes(StandardCharsets.UTF_8));
+        }
         List<String> flat = new ArrayList<>(lines.size());
         for (String line : lines) flat.add(line == null ? "" : line.replaceAll(LINE_BREAKS, " ").strip());
         out.write(("--" + boundary + "\r\nContent-Disposition: form-data; name=\"lyrics\"\r\n"
@@ -158,16 +216,25 @@ public class LineAlignClient {
             throw new IOException("line aligner returned " + lines.size() + " lines for " + expected);
         }
         List<LineResult> results = new ArrayList<>(expected);
+        boolean reportsWords = false;
         for (JsonNode line : lines) {
-            JsonNode onset = line.path("onset");
-            Long onsetMs = onset.isNumber() ? Math.round(onset.asDouble() * 1000) : null;
-            results.add(new LineResult(onsetMs, line.path("confidence").asDouble(0)));
+            reportsWords |= line.path("words").isArray();
+            List<WordResult> words = new ArrayList<>();
+            for (JsonNode word : line.path("words")) {
+                words.add(new WordResult(word.path("text").asText(""), milliseconds(word.path("onset")), milliseconds(word.path("end"))));
+            }
+            results.add(new LineResult(milliseconds(line.path("onset")), line.path("confidence").asDouble(0), List.copyOf(words)));
         }
         JsonNode targets = root.path("targets");
         JsonNode language = root.path("language");
         JsonNode rate = root.path("phone_error_rate");
         String head = targets.isMissingNode() || targets.isNull() ? null : targets.isTextual() ? targets.asText() : targets.toString();
-        return new Answer(results, head, language.isTextual() ? language.asText() : null, rate.isNumber() ? rate.asDouble() : null);
+        return new Answer(results, head, language.isTextual() ? language.asText() : null, rate.isNumber() ? rate.asDouble() : null, reportsWords);
+    }
+
+    @Nullable
+    private static Long milliseconds(JsonNode seconds) {
+        return seconds.isNumber() ? Math.round(seconds.asDouble() * 1000) : null;
     }
 
     static String errorMessage(String body) {

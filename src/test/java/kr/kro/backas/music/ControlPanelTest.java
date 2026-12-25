@@ -2,8 +2,14 @@ package kr.kro.backas.music;
 
 import kr.kro.backas.music.filter.ConfiguredEqualizer;
 import kr.kro.backas.music.filter.KaraokeMode;
+import net.dv8tion.jda.api.components.Component;
+import net.dv8tion.jda.api.components.actionrow.ActionRow;
+import net.dv8tion.jda.api.components.buttons.Button;
+import net.dv8tion.jda.api.components.buttons.ButtonStyle;
 import net.dv8tion.jda.api.components.selections.StringSelectMenu;
 import org.junit.jupiter.api.Test;
+
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -37,6 +43,20 @@ class ControlPanelTest {
         int expected = ControlPanel.SPEEDS.length + ConfiguredEqualizer.values().length + KaraokeMode.values().length;
         assertEquals(expected, menu.getOptions().size());
         assertTrue(expected <= StringSelectMenu.OPTIONS_MAX_AMOUNT, "too many options: " + expected);
+    }
+
+    @Test
+    void lastRowLinksToTheWebOnlyWhenTheSiteIsUp() {
+        String url = "https://luffia.example/live/abc";
+        List<Button> linked = ControlPanel.closingButtons(KEY, url);
+        assertTrue(linked.size() <= ActionRow.getMaxAllowed(Component.Type.BUTTON), "too many buttons: " + linked.size());
+        Button web = linked.stream().filter(button -> button.getStyle() == ButtonStyle.LINK).findFirst().orElseThrow();
+        assertEquals("웹 조작판", web.getLabel());
+        assertEquals(url, web.getUrl());
+
+        List<Button> unlinked = ControlPanel.closingButtons(KEY, null);
+        assertEquals(linked.size() - 1, unlinked.size());
+        assertTrue(unlinked.stream().noneMatch(button -> button.getStyle() == ButtonStyle.LINK));
     }
 
     @Test
