@@ -228,6 +228,110 @@ class LyricsTranscriberTest {
         }
     }
 
+    private static final String[] HALF_KOREAN = {"何을 가진다고?", "해탈이 싫다.", "口先だけなら", "生えることしかできないんだ", "야ららら!",
+            "もっと着実に", "止められないんだ", "세일이 가운을 못 주 도유도마요!", "고지가 아들어, 고지니이코오!"};
+    private static final String[] SUNG_IN_JAPANESE = {"何を言われても", "口先だけなら", "何とでも言えるんだ", "やららら 一歩ずつゆっくり",
+            "やららら もっと着実に", "やららら やめられないんだ"};
+
+    @Test
+    void koreanHintedLyricsThatCameOutPartlyInKanaWereSungInJapanese() {
+        List<LyricLine> heard = sungLines(HALF_KOREAN);
+        assertTrue(LyricsTranscriber.sungInJapanese("ko", heard));
+        assertFalse(LyricsTranscriber.sungInJapanese("ja", heard));
+        assertFalse(LyricsTranscriber.sungInJapanese("en", heard));
+        assertFalse(LyricsTranscriber.sungInJapanese(null, heard));
+    }
+
+    @Test
+    void koreanSongsWithAShortJapanesePhraseOrNoKanaKeepTheirHint() {
+        assertFalse(LyricsTranscriber.sungInJapanese("ko", sungLines(
+                "너를 처음 본 그 순간부터 내 맘은 온통 너로 가득해",
+                "이 밤이 지나면 다시 볼 수 없을까 봐 잠들지 못해",
+                "ありがとう さよなら",
+                "말하지 않아도 알 수 있는 우리 둘만의 이야기",
+                "끝나지 않을 노래처럼 계속 너를 부를게")));
+        assertFalse(LyricsTranscriber.sungInJapanese("ko", sungLines("세일이 가운을 못 주 도유도마요!", "고지가 아들어, 고지니이코오!")));
+        assertFalse(LyricsTranscriber.sungInJapanese("ko", sungLines("やららら")));
+        assertFalse(LyricsTranscriber.sungInJapanese("ko", List.of()));
+    }
+
+    @Test
+    void transcribesAgainAsJapaneseWithoutThePromptWhenAKoreanHintComesOutPartlyInKana() throws Exception {
+        List<String> requests = new CopyOnWriteArrayList<>();
+        HttpServer server = asr(Map.of("ko", transcript(HALF_KOREAN), "ja", transcript(SUNG_IN_JAPANESE)), requests);
+        try {
+            AsrClient client = new AsrClient("http://127.0.0.1:" + server.getAddress().getPort());
+            LyricsTranscriber.Heard heard = LyricsTranscriber.hear(client, LeadingQuietTest.wav(20, 0.3), 20_000, "ko", "아카네 리제 - 야라라라");
+            assertEquals("ja", heard.language());
+            assertEquals(List.of(SUNG_IN_JAPANESE), heard.lines().stream().map(LyricLine::text).filter(text -> !text.isEmpty()).toList());
+            assertEquals(List.of("ko prompted", "ja"), requests);
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void aLineEchoedOverTheIntroDoesNotCountWhenDecidingToKeepTheJapanesePass() throws Exception {
+        List<String> heardAsKorean = new ArrayList<>();
+        for (int i = 0; i < 6; i++) heardAsKorean.add("-미도의 마음을 사랑합니다.");
+        heardAsKorean.addAll(List.of(HALF_KOREAN));
+        List<String> requests = new CopyOnWriteArrayList<>();
+        HttpServer server = asr(Map.of("ko", transcript(heardAsKorean.toArray(String[]::new)), "ja", transcript(SUNG_IN_JAPANESE)), requests);
+        try {
+            AsrClient client = new AsrClient("http://127.0.0.1:" + server.getAddress().getPort());
+            LyricsTranscriber.Heard heard = LyricsTranscriber.hear(client, LeadingQuietTest.wav(20, 0.3), 60_000, "ko", null);
+            assertEquals("ja", heard.language());
+            assertEquals(List.of("ko", "ja"), requests);
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void keepsTheKoreanLyricsWhenTheJapanesePassFailsOrHearsFarLess() throws Exception {
+        List<String> requests = new CopyOnWriteArrayList<>();
+        HttpServer failing = asr(Map.of("ko", transcript(HALF_KOREAN)), requests);
+        HttpServer quiet = asr(Map.of("ko", transcript(HALF_KOREAN), "ja", transcript("やららら")), requests);
+        try {
+            byte[] wav = LeadingQuietTest.wav(20, 0.3);
+            for (HttpServer server : List.of(failing, quiet)) {
+                requests.clear();
+                LyricsTranscriber.Heard kept = LyricsTranscriber.hear(new AsrClient("http://127.0.0.1:" + server.getAddress().getPort()), wav, 40_000, "ko", null);
+                assertEquals("ko", kept.language());
+                assertTrue(kept.lines().stream().anyMatch(line -> line.text().equals("해탈이 싫다.")));
+                assertEquals(List.of("ko", "ja"), requests);
+            }
+        } finally {
+            failing.stop(0);
+            quiet.stop(0);
+        }
+    }
+
+    @Test
+    void dropsALineEchoedOverTheIntroAndStartsWithARestInstead() {
+        List<LyricLine> heard = List.of(new LyricLine(0, "-미도의 마음을 사랑합니다."), new LyricLine(1_800, "-미도의 마음을 사랑합니다."),
+                new LyricLine(3_800, ""), new LyricLine(5_800, "미도의 마음을 사랑합니다"), new LyricLine(7_800, "-미도의 마음을 사랑합니다."),
+                new LyricLine(9_500, ""), new LyricLine(27_900, "何を言われても"), new LyricLine(29_500, "口先だけなら"));
+        assertEquals(List.of(new LyricLine(0, ""), new LyricLine(27_900, "何を言われても"), new LyricLine(29_500, "口先だけなら")),
+                LyricsTranscriber.withoutLeadingEcho(heard));
+        List<LyricLine> soon = List.of(new LyricLine(0, "la"), new LyricLine(500, "la"), new LyricLine(1_000, "la"), new LyricLine(1_500, "la"),
+                new LyricLine(2_000, "첫 소절"));
+        assertEquals(List.of(new LyricLine(2_000, "첫 소절")), LyricsTranscriber.withoutLeadingEcho(soon));
+        List<LyricLine> nothingElse = List.of(new LyricLine(0, "la"), new LyricLine(500, "la"), new LyricLine(1_000, "la"), new LyricLine(1_500, "la"));
+        assertTrue(LyricsTranscriber.withoutLeadingEcho(nothingElse).isEmpty());
+    }
+
+    @Test
+    void keepsLinesRepeatedAFewTimesAtTheStartOrManyTimesLaterInTheSong() {
+        List<LyricLine> thrice = sungLines("나나나", "나나나", "나나나", "첫 소절");
+        assertEquals(thrice, LyricsTranscriber.withoutLeadingEcho(thrice));
+        List<LyricLine> hook = sungLines("첫 소절", "나나나", "나나나", "나나나", "나나나", "나나나");
+        assertEquals(hook, LyricsTranscriber.withoutLeadingEcho(hook));
+        List<LyricLine> rests = List.of(new LyricLine(0, ""), new LyricLine(4_000, ""));
+        assertEquals(rests, LyricsTranscriber.withoutLeadingEcho(rests));
+        assertTrue(LyricsTranscriber.withoutLeadingEcho(List.of()).isEmpty());
+    }
+
     private static AudioTrackInfo info(String title, String author) {
         return new AudioTrackInfo(title, author, 200_000, "id", false, null);
     }

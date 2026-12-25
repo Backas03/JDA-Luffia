@@ -47,7 +47,8 @@ public final class AsrClient {
     private static final ObjectMapper MAPPER = new ObjectMapper();
     static final long RETRY_FAILED_MS = Config.get().asr().retryFailedSeconds() * 1000L;
     private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(3);
-    private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(90);
+    static final long QUEUE_ALLOWANCE_MS = 90_000;
+    static final double TIMEOUT_PER_AUDIO = 0.6;
     static final String AUTO_LANGUAGE = "auto";
     private static final char BROKEN = '�';
 
@@ -132,7 +133,7 @@ public final class AsrClient {
     private Transcript request(Endpoint endpoint, byte[] wav, @Nullable String language, @Nullable String prompt) throws IOException, InterruptedException {
         String boundary = "luffia-" + UUID.randomUUID();
         HttpRequest request = HttpRequest.newBuilder(URI.create(transcriptionUrl(endpoint.baseUrl())))
-                .timeout(REQUEST_TIMEOUT)
+                .timeout(timeout(LeadingQuiet.audioMs(wav)))
                 .header("Content-Type", "multipart/form-data; boundary=" + boundary)
                 .POST(HttpRequest.BodyPublishers.ofByteArray(multipart(boundary, wav, language, prompt)))
                 .build();
@@ -141,6 +142,10 @@ public final class AsrClient {
             throw new IOException("asr " + response.statusCode() + ": " + abbreviate(response.body()));
         }
         return new Transcript(parseWords(response.body()), parseSegments(response.body()));
+    }
+
+    static Duration timeout(long audioMs) {
+        return Duration.ofMillis(QUEUE_ALLOWANCE_MS + Math.round(audioMs * TIMEOUT_PER_AUDIO));
     }
 
     static String transcriptionUrl(String base) {
