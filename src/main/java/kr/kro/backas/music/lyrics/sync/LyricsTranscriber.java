@@ -40,7 +40,7 @@ public final class LyricsTranscriber {
     record Heard(List<LyricLine> lines, @Nullable String language) {
     }
 
-    static final int VERSION = 6;
+    static final int VERSION = 7;
     private static final String UNCACHED_PREFIX = "uncached:";
     static final long TAIL_MS = 30_000;
     static final long REST_GAP_MS = 3_000;
@@ -57,6 +57,11 @@ public final class LyricsTranscriber {
     static final double ENGLISH_SHARE = 0.8;
     static final int MIN_ENGLISH_LETTERS = 60;
     static final int DENSE_SCRIPT_WEIGHT = 3;
+    static final String JAPANESE = "ja";
+    static final String KOREAN = "ko";
+    static final double KANA_SHARE = 0.2;
+    static final int MIN_KANA_LETTERS = 20;
+    static final int LEADING_ECHO_LINES = 4;
     static final long LANGUAGE_GUESS_TIMEOUT_MS = 30_000;
     private static final Set<String> HINTABLE_LANGUAGES = Set.of("ko", "ja", "en", "zh");
     private static final Pattern PROMPT_BRACKETS = Pattern.compile("\\([^)]*\\)|\\[[^\\]]*\\]|【[^】]*】|（[^）]*）|［[^］]*］|〔[^〕]*〕");
@@ -215,7 +220,7 @@ public final class LyricsTranscriber {
                         throw new UncheckedIOException(e);
                     }
                     String language = heard.language();
-                    List<LyricLine> lines = LyricsTimestamper.placeRests(heard.lines(), VocalActivity.of(captured.wav()));
+                    List<LyricLine> lines = LyricsTimestamper.placeRests(withoutLeadingEcho(heard.lines()), VocalActivity.of(captured.wav()));
                     boolean usable = letters(lines) >= Config.get().asr().transcribe().minLetters();
                     if (persist) {
                         List<AiLyricsStore.Line> stored = new ArrayList<>();
@@ -236,20 +241,62 @@ public final class LyricsTranscriber {
 
     static Heard hear(AsrClient asr, byte[] wav, long audioMs, @Nullable String language, @Nullable String prompt) throws IOException {
         List<LyricLine> lines = lines(asr.transcribeDetailed(wav, language, prompt), audioMs);
-        if (!sungInEnglish(language, lines)) return new Heard(lines, language);
+        List<LyricLine> sungLines = withoutLeadingEcho(lines);
+        String sung = sungInEnglish(language, sungLines) ? ENGLISH : sungInJapanese(language, sungLines) ? JAPANESE : null;
+        if (sung == null) return new Heard(lines, language);
         try {
-            List<LyricLine> again = lines(asr.transcribeDetailed(wav, ENGLISH, null), audioMs);
-            if (letters(again) * 2 >= letters(lines)) {
-                LOGGER.info("lyrics hinted as {} came out in english, so they were transcribed again as english: {} line(s) instead of {}",
-                        language, again.size(), lines.size());
-                return new Heard(again, ENGLISH);
+            List<LyricLine> again = lines(asr.transcribeDetailed(wav, sung, null), audioMs);
+            if (letters(again) * 2 >= letters(sungLines)) {
+                LOGGER.info("lyrics hinted as {} came out in {}, so they were transcribed again as {}: {} line(s) instead of {}",
+                        language, sung, sung, again.size(), lines.size());
+                return new Heard(again, sung);
             }
-            LOGGER.info("transcribing again as english gave too little ({} of {} letters), keeping the {} lyrics", letters(again), letters(lines), language);
+            LOGGER.info("transcribing again as {} gave too little ({} of {} letters), keeping the {} lyrics", sung, letters(again), letters(sungLines), language);
         } catch (IOException e) {
             if (Thread.currentThread().isInterrupted()) throw e;
-            LOGGER.info("could not transcribe again as english, keeping the {} lyrics: {}", language, e.toString());
+            LOGGER.info("could not transcribe again as {}, keeping the {} lyrics: {}", sung, language, e.toString());
         }
         return new Heard(lines, language);
+    }
+
+    static boolean sungInJapanese(@Nullable String language, List<LyricLine> lines) {
+        if (!KOREAN.equals(language)) return false;
+        int kana = 0;
+        int letters = 0;
+        for (LyricLine line : lines) {
+            String text = line.text();
+            for (int i = 0; i < text.length(); ) {
+                int cp = text.codePointAt(i);
+                i += Character.charCount(cp);
+                if (!Character.isLetter(cp)) continue;
+                letters++;
+                Character.UnicodeScript script = Character.UnicodeScript.of(cp);
+                if (script == Character.UnicodeScript.HIRAGANA || script == Character.UnicodeScript.KATAKANA) kana++;
+            }
+        }
+        return kana >= MIN_KANA_LETTERS && kana >= KANA_SHARE * letters;
+    }
+
+    static List<LyricLine> withoutLeadingEcho(List<LyricLine> lines) {
+        int first = 0;
+        while (first < lines.size() && lines.get(first).text().isBlank()) first++;
+        if (first == lines.size()) return lines;
+        String echoed = LyricsAligner.normalize(lines.get(first).text());
+        int end = first;
+        int repeats = 0;
+        while (end < lines.size()) {
+            String text = lines.get(end).text();
+            if (!text.isBlank()) {
+                if (!LyricsAligner.normalize(text).equals(echoed)) break;
+                repeats++;
+            }
+            end++;
+        }
+        if (repeats < LEADING_ECHO_LINES) return lines;
+        List<LyricLine> kept = new ArrayList<>();
+        if (end < lines.size() && lines.get(end).timeMs() > REST_GAP_MS) kept.add(new LyricLine(0, ""));
+        kept.addAll(lines.subList(end, lines.size()));
+        return kept;
     }
 
     static boolean sungInEnglish(@Nullable String language, List<LyricLine> lines) {
