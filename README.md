@@ -222,6 +222,8 @@ tts:
 ```
 목소리·언어·음량은 ``tts.voice``, ``tts.language``, ``tts.gain``, ``tts.music-gain`` 으로 바꿉니다. AI 서버 런처(``~/ai-server.sh``)는 ``~/.config/ai-server.env`` 에 ``export TTS_ENABLED=1`` 을 적으면 ``~/qwentts.cpp`` 의 ``tts-server`` 를 Vulkan 으로 ``8179`` 포트에 함께 띄웁니다. 모델은 Q8_0 을 씁니다 (Q4_K_M 은 끝없이 생성함).
 
+그래픽 메모리를 쓰지 않으려면 ``translator/tts`` 를 ``~/supertonic`` 에 복사하고 ``export TTS_ENGINE=supertonic`` 을 적습니다. CPU 로 읽으며 목소리는 ``SUPERTONIC_ARGS`` 의 ``--voice`` (F1~F5, M1~M5) 로 고릅니다. 이상하게 읽는 영어 이름은 ``names.json`` 에 한글로 적습니다.
+
 ``tts.clone-url`` 에 Base 모델을 띄운 두 번째 ``tts-server`` 주소를 적으면 내 목소리로 읽기가 켜집니다. ``/tts-목소리학습동의`` 를 쓴 사람의 목소리만 녹음해 ``tts.voices-dir`` (기본 ``data/tts-voices``) 에 보관합니다. 가장 좋은 10초 이내 조각 하나를 ``asr`` 서버로 받아쓴 글과 함께 복제 서버에 등록하고, 받아쓰기가 아직 없으면 소리만 등록했다가 글이 생기면 다시 등록합니다. 한 번 더 쓰면 학습을 멈추고 저장된 목소리와 받아쓴 글을 지웁니다.
 
 ### 로그

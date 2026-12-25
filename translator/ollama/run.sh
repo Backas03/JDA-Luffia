@@ -19,6 +19,7 @@ export WHISPER_PORT="${WHISPER_PORT:-8178}"
 export WHISPER_INFERENCE_PATH="${WHISPER_INFERENCE_PATH:-/v1/audio/transcriptions}"
 export WHISPER_ARGS="${WHISPER_ARGS--fa}"
 export TTS_ENABLED="${TTS_ENABLED:-0}"
+export TTS_ENGINE="${TTS_ENGINE:-qwen}"
 export TTS_DIR="${TTS_DIR:-${HOME}/qwentts.cpp}"
 export TTS_BIN="${TTS_BIN:-${TTS_DIR}/build/tts-server}"
 export TTS_MODEL="${TTS_MODEL:-${TTS_DIR}/models/qwen-talker-0.6b-customvoice-Q8_0.gguf}"
@@ -31,6 +32,8 @@ export TTS_ARGS="${TTS_ARGS-}"
 export TTS_CLONE_ENABLED="${TTS_CLONE_ENABLED:-0}"
 export TTS_CLONE_MODEL="${TTS_CLONE_MODEL:-${TTS_DIR}/models/qwen-talker-0.6b-base-Q8_0.gguf}"
 export TTS_CLONE_PORT="${TTS_CLONE_PORT:-8180}"
+export SUPERTONIC_DIR="${SUPERTONIC_DIR:-${HOME}/supertonic}"
+export SUPERTONIC_ARGS="${SUPERTONIC_ARGS---voice M1 --threads 4 --steps 8}"
 export ALIGN_ENABLED="${ALIGN_ENABLED:-0}"
 export ALIGN_DIR="${ALIGN_DIR:-${HOME}/vocalrc-align}"
 export ALIGN_MODEL="${ALIGN_MODEL:-models/stage10000}"
@@ -43,7 +46,8 @@ SCRIPT="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
 OLLAMA_ENV=(OLLAMA_HOST OLLAMA_CONTEXT_LENGTH OLLAMA_KEEP_ALIVE OLLAMA_NUM_PARALLEL OLLAMA_MAX_LOADED_MODELS
   OLLAMA_FLASH_ATTENTION OLLAMA_KV_CACHE_TYPE LLAMA_ARG_CACHE_RAM)
 WHISPER_ENV=(WHISPER_CPP_DIR WHISPER_BIN WHISPER_MODEL WHISPER_HOST WHISPER_PORT WHISPER_INFERENCE_PATH WHISPER_ARGS)
-TTS_ENV=(TTS_DIR TTS_BIN TTS_MODEL TTS_CODEC TTS_HOST TTS_PORT TTS_DEVICE TTS_LANG TTS_ARGS TTS_CLONE_MODEL TTS_CLONE_PORT)
+TTS_ENV=(TTS_DIR TTS_BIN TTS_MODEL TTS_CODEC TTS_HOST TTS_PORT TTS_DEVICE TTS_LANG TTS_ARGS TTS_CLONE_MODEL TTS_CLONE_PORT
+  TTS_ENGINE SUPERTONIC_DIR SUPERTONIC_ARGS)
 ALIGN_ENV=(ALIGN_DIR ALIGN_MODEL ALIGN_HOST ALIGN_PORT ALIGN_DEVICE ALIGN_ARGS)
 PRELOAD_ENV=(OLLAMA_HOST OLLAMA_PRELOAD_MODEL)
 
@@ -121,6 +125,16 @@ serve_tts() {
   preload_llm
   "${TTS_BIN}" --model "${model}" --codec "${TTS_CODEC}" --device "${TTS_DEVICE}" \
     --host "${TTS_HOST}" --port "${port}" --lang "${TTS_LANG}" ${TTS_ARGS}
+}
+
+serve_supertonic() {
+  if [ ! -x "${SUPERTONIC_DIR}/.venv/bin/python" ] || [ ! -f "${SUPERTONIC_DIR}/server.py" ]; then
+    echo "${SUPERTONIC_DIR}/.venv/bin/python or ${SUPERTONIC_DIR}/server.py not found. copy translator/tts there and install:"
+    echo "  cd '${SUPERTONIC_DIR}' && uv venv .venv && uv pip install --python .venv/bin/python supertonic==1.3.1"
+    return 1
+  fi
+  "${SUPERTONIC_DIR}/.venv/bin/python" -X utf8 -u "${SUPERTONIC_DIR}/server.py" \
+    --host "${TTS_HOST}" --port "${TTS_PORT}" ${SUPERTONIC_ARGS}
 }
 
 serve_align() {
@@ -285,7 +299,11 @@ case "${1:-start}" in
     read -r
     ;;
   serve-tts)
-    serve_tts "${TTS_MODEL}" "${TTS_PORT}"
+    case "${TTS_ENGINE}" in
+      supertonic) serve_supertonic ;;
+      qwen) serve_tts "${TTS_MODEL}" "${TTS_PORT}" ;;
+      *) echo "TTS_ENGINE must be qwen or supertonic, not ${TTS_ENGINE}." ;;
+    esac
     echo "tts-server exited. press enter to close this pane."
     read -r
     ;;
